@@ -47,12 +47,13 @@ app units can reuse their catalogs.
 ## Where these docs are used
 Writing them is only useful because the rest of the harness reads them. Everywhere they are consumed:
 - **AGENTS.md** — the generated "Convention docs" index (area, path, `applies_to`, status).
-- **All nine implementer/tester/architect agents** — read the matching doc before writing or
+- **All ten implementer/tester/architect/reviewer agents** — read the matching doc before writing or
   reviewing code (`implementer-frontend`, `implementer-backend`, `db-engineer`, `unit-tester`,
-  `integration-tester`, `e2e-planner`, `e2e-generator`, `e2e-healer`, `architect`).
+  `integration-tester`, `e2e-planner`, `e2e-generator`, `e2e-healer`, `architect`, `reviewer`).
 - **`/harness-goal`** — step 0a preflight (loads confirmed docs, offers this command for missing or
   stale ones), step 5 delegation (names the matching docs for each task), the automated gate
-  (convention review of the diff against MUST rules and the catalog), and the PR evidence table.
+  (convention review of the diff against MUST rules and the catalog), design review, and the PR
+  evidence table.
 - **`/harness-scan`** — reports existing instruction files and library sources as evidence for this
   command; suggests running it afterwards.
 - **`/harness-init` and `/harness-bootstrap`** — init's report and bootstrap's Step 4b / "Next
@@ -82,18 +83,23 @@ Writing them is only useful because the rest of the harness reads them. Everywhe
 5. **Code sampling per area**: pick 5-10 representative files per area (prefer recently
    modified, well-tested ones) and read them for implicit conventions: layering, error handling,
    naming, state management, test structure, fixture/page-object patterns, DB migration style.
-   If the structural driver (Graphify etc.) is available, use it to pick representative files;
-   it is optional.
+   If a structural-memory driver is configured, read the `structural-memory` skill and use its
+   query to pick representative files; it is optional.
 
 ## Step 2 — Decide the areas
 Propose areas from the stack and structure; the user confirms the list. Typical:
 `angular`, `dotnet`, `python`, `e2e-playwright`, `db-mssql`, `devops-config`, plus one
-`lib-<name>` per internal library worth a catalog. Each area gets `applies_to` globs (e.g.
+`lib-<name>` per internal library worth a catalog.
+Optionally add a `design-principles` area (`applies_to` source globs) to capture the project's
+evidence-backed stance on simplicity, clean code, SOLID, and design patterns for the `reviewer`
+agent. Derive it from observed code, lint constraints, existing instructions, and explicit user
+rules; do not write generic textbook principles that the project does not follow. Each area gets
+`applies_to` globs (e.g.
 `**/*.component.ts`, `e2e/**`, `**/*.sql`). One area = one doc = ~100 lines max; split rather
 than grow. Skip areas with no code.
 
 ## Step 3 — Draft each doc, then confirm rule by rule
-Render `templates/conventions.md` per area. Every rule needs:
+Render `tools/harness/templates/conventions.md` per area. Every rule needs:
 a level (**MUST** = enforced / **SHOULD** = default), evidence (file, config, or
 `source: org-guideline`), and confidence.
 

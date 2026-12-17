@@ -14,35 +14,31 @@ If `.harness/profile.yaml` already exists and `$ARGUMENTS` does not contain `--u
 show the existing profile summary and ask whether to update it or abort. Never silently
 re-initialize.
 
-## Step 0a — Make sure the harness scripts are reachable
-Every step below runs a script at `tools/harness/<script>.sh`. On Copilot that
-path is a repo-vendored convention (`docs/setup-guide-copilot.md` Part 1.3/4.7): it only
-resolves once the scripts have actually been copied into this directory, which nothing does
-automatically. Check once, up front, instead of letting an arbitrary later step fail:
+## Step 0a — Make sure the harness assets are reachable
+Every step below uses scripts, templates, and registry data vendored to
+`tools/harness/`. Check the complete bundle up front:
 
-1. Check whether `tools/harness/workspace-clone.sh` exists as a real file.
-   - **Exists** → nothing else in this step applies; continue to Step 1.
-   - **Missing** → locate where the plugin itself is actually installed and vendor from there,
-     trying each of these in order, stopping at the first that finds something:
-     a. The Copilot/VS Code plugin cache. Run:
-        `find ~/.vscode/agent-plugins -type d -path '*/plugins/se-harness-copilot/scripts' 2>/dev/null`
-        (this is `<host>/<org>/<repo>/plugins/se-harness-copilot/scripts/` under
-        `~/.vscode/agent-plugins/` — confirmed present there after a normal
-        `copilot plugin install`).
-        - **One match** → vendor: `mkdir -p tools/harness && cp <that match>/*.sh tools/harness/`.
-          Tell the user you did this, then continue to Step 1.
-        - **Multiple matches** (e.g. both a public and an internal-mirror install) → list them
-          and ask the user which one via AskUserQuestion — never guess.
-        - **None** → try (b).
-     b. A sibling framework checkout at `../se-harness-copilot/` (the side-by-side clone the setup
-        guides document) → if found, vendor
-        `../se-harness-copilot/plugins/se-harness-copilot/scripts/*.sh` the same way; else try (c).
-     c. Neither found → stop. Tell the user plainly: the scripts this command needs aren't
-        vendored here and couldn't be found automatically. Give both options, let them pick:
-        (a) check their own `~/.vscode/agent-plugins/` for the install themselves (path layout
-        above) and point you at it, or (b) `git clone <se-harness repo url> se-harness` right
-        here as a sibling, then re-run this command — this also covers the
-        `templates/` and `registry/` references used later (they live under `plugins/se-harness/` in that clone). Never guess at an install path.
+1. Confirm `tools/harness/workspace-clone.sh`, `tools/harness/templates/profile.yaml`, and
+   `tools/harness/registry/recommendations.json` exist.
+   - **All present** → continue to Step 1.
+   - **Any missing** → locate the installed plugin and vendor its complete bundle.
+2. Search the Copilot/VS Code plugin caches:
+   `find ~/.vscode/agent-plugins ~/.copilot -type d -path '*se-harness-copilot*/scripts' 2>/dev/null`
+   The parent of the `scripts/` directory is `PLUGIN_DIR`.
+   - **One match with `templates/profile.yaml` and `registry/recommendations.json` present** →
+     run `mkdir -p tools/harness && cp -R PLUGIN_DIR/scripts/. tools/harness/ && cp -R
+     PLUGIN_DIR/templates PLUGIN_DIR/registry PLUGIN_DIR/agents PLUGIN_DIR/plugin.json
+     tools/harness/`. Substitute the resolved absolute `PLUGIN_DIR`; then continue to Step 1.
+   - **Multiple matches** → list them and ask which plugin version to use; never guess.
+   - **A match is missing templates or registry** → the installed plugin is old or incomplete.
+     Ask the user to update/reinstall it, then rerun `/harness-init`.
+   - **No match** → ask the user to point to a plugin directory containing `scripts/`,
+     `templates/`, and `registry/`, or to install/update the plugin. Do not request a framework
+     checkout; the plugin bundles these assets.
+3. If this command later enters workspace units, repeat the three-file check there. If missing,
+   copy the already-vendored `tools/harness/` bundle from the workspace root; do not search again.
+4. `tools/harness/plugin.json` is the vendored version stamp used by this Copilot workflow.
+   Commit the vendored scripts, templates, registry, agents, and manifest with the project.
 
 ## Step 1 — Detect the setup target (workspace-orchestration plan §4.1)
 Run `git rev-parse --is-inside-work-tree`.
@@ -140,12 +136,12 @@ the evidence you present.
 
 - **Either signal found** → propose **mono-repo**, list detected units (name each sibling
   directory and the manifest/marker that identified it), confirm. Create
-  `workspace.yaml` at the repo root from `templates/workspace.yaml` (units with `path:`, one
+  `workspace.yaml` at the repo root from `tools/harness/templates/workspace.yaml` (units with `path:`, one
   per detected unit).
   - Then look for cross-unit relationships with real evidence — a unit's manifest depending on
     another unit's package name, an import crossing unit directories, a `depends_on` in a
     workspace-level compose file. Propose each as a `components:`/`relationships:` entry
-    (schemaVersion 2, additive — see `templates/workspace.yaml`'s commented example) **only
+    (schemaVersion 2, additive — see `tools/harness/templates/workspace.yaml`'s commented example) **only
     with the evidence attached**; a relationship you can't cite stays an open question you
     mention in the report, never a written entry (§3.1 — no evidence, no relationship). Confirm
     the whole proposed list with the user before writing it; validate with
@@ -246,7 +242,7 @@ the user knows now (Phase 2 `/harness-scan` will verify/extend it):
 None of these are required — record empty lists if the org has none; don't nag.
 
 4. **Guardrails** (optional, off by default) — policy on what the agent should and shouldn't help
-   with. Read `templates/guardrails.preset.txt` (`id | label | rule` per line)
+   with. Read `tools/harness/templates/guardrails.preset.txt` (`id | label | rule` per line)
    and ask in two steps: (a) AskUserQuestion, multiSelect, one option per preset line using its label
    (the ones marked "(recommended)" first) plus **None — no guardrails**; (b) then ask whether to
    **add rules of their own** (free text, one per line) or **reword** any selected rule. Write the final
@@ -277,7 +273,7 @@ that; Step 7's memory scaffold below is unconditional and identical regardless o
 it silently, tell the user what was inherited, and skip the question below.
 
 Otherwise, ask once: offer the `memory.structural.choose_one` list from
-`registry/recommendations.json` (currently CodeGraph — two unrelated repos, disambiguate by
+`tools/harness/registry/recommendations.json` (currently CodeGraph — two unrelated repos, disambiguate by
 URL, not name — codebase-memory-mcp, Graphify, or **Sourcegraph**; each has its own
 `/harness-mem-*` command that bootstrap hands off to, so init only records the choice — and for CodeGraph, which
 project, as `memory.codegraph.variant`), summarizing each option's tradeoff from the
@@ -304,33 +300,63 @@ If the choice is Graphify, the sequence after this command is `/harness-bootstra
 the CLI) then `/harness-mem-graphify` (builds the first index) — mention both, in order, so
 the user isn't left wondering why nothing got indexed yet.
 
+## Step 6b — AI evals (every project)
+
+This step records choices only; `/harness-bootstrap` installs adapters and scaffolds eval files.
+Explain the two scopes:
+
+1. **Harness check** — deterministic, free checks that Copilot hooks still enforce project
+   gates. Offered to every project; on by default.
+2. **Product evals** — golden cases and rubrics for the project's own AI features. Recommend
+   them when `/harness-scan` found an LLM SDK in use; offer them otherwise. The built-in
+   `tools/harness/eval-run.sh` runner owns approval, budget, and REQ gating.
+
+Ask in one batch:
+- Product evals now / not yet (`deferred`, `/harness-sync` will ask again) / no thanks
+  (`declined`).
+- Optional adapters from `tools/harness/registry/recommendations.json`: promptfoo, DeepEval,
+  Arize Phoenix, Langfuse datasets, and Braintrust. None is a valid choice.
+- If product evals are selected, the judge provider/model. It must be a different model family
+  from the feature being graded. If the user cannot provide one, offer a different model in the
+  same family, record `allow_same_family: true`, and explain the weaker scores. Never use the
+  feature's own model as its judge. Record only the key's environment-variable name.
+- Default budget: $15 per run. Ask only if they want another cap.
+
+Record `status`, `configured`, `ai_features`, `adapters`, `judge`, `budget_usd`, `harness_check`, and
+`decided` in `profile.yaml`'s `evals:` block. For a workspace, offer to store judge and budget
+defaults in `shared.evals` (confirm first); each unit keeps its own feature inventory and cases.
+Set `status: configured` when the user opts in, but keep `configured: false` until
+`/harness-bootstrap` scaffolds and validates the eval files. `deferred`/`declined` remain false
+until the user later enables them.
+
 ## Step 7 — Generate artifacts
 Order matters; use the exact mechanics below.
 
-1. **`.harness/profile.yaml`** — render from `templates/profile.yaml`
+1. **`.harness/profile.yaml`** — render from `tools/harness/templates/profile.yaml`
    with all interview answers. Never put secrets here.
-2. **`.env.harness`** — copy `templates/env.harness.example` **only if `.env.harness` doesn't
+2. **`.env.harness`** — copy `tools/harness/templates/env.harness.example` **only if `.env.harness` doesn't
    already exist**; leave existing files untouched. This repo-level file is for this repo's own
    secrets only (cloud-provider creds matching its `cloud:` field, anything else repo-specific)
    — it no longer carries Jira/Confluence/SharePoint/GitHub placeholders; those are org-wide,
    not per-repo, and live in a **workspace-root** `.env.harness` instead
-   (`templates/env.harness.workspace.example`), which `/harness-mem-wiki` creates and reads, not
+   (`tools/harness/templates/env.harness.workspace.example`), which `/harness-mem-wiki` creates and reads, not
    this command. Tell the user which repo-level vars to fill for what this repo actually needs.
-3. **`.gitignore`** — append each line of `templates/gitignore.harness` that isn't already
+3. **`.gitignore`** — append each line of `tools/harness/templates/gitignore.harness` that isn't already
    present (grep before append; create `.gitignore` if missing).
 4. **Memory scaffold** (skip any file that already exists):
    ```
-   .harness/memory/MEMORY.md        (from templates/memory/MEMORY.md)
-   .harness/memory/SCRATCHPAD.md    (from templates/memory/SCRATCHPAD.md)
+   .harness/memory/MEMORY.md        (from tools/harness/templates/memory/MEMORY.md)
+   .harness/memory/SCRATCHPAD.md    (from tools/harness/templates/memory/SCRATCHPAD.md)
    .harness/memory/daily/           (empty dir, .gitkeep)
-   .harness/memory/wiki/index.md    (from templates/memory/wiki-index.md)
-   .harness/memory/wiki/log.md      (from templates/memory/wiki-log.md)
+   .harness/memory/wiki/index.md    (from tools/harness/templates/memory/wiki-index.md)
+   .harness/memory/wiki/log.md      (from tools/harness/templates/memory/wiki-log.md)
    .harness/requirements/           (empty dir, .gitkeep)
+   .harness/approvals/              (empty dir; human-written approval records)
    ```
 5. **`.harness/org-rules.txt`** — one line per banned pair from the org answers:
    `banned:<never>:use <use> (<reason>)`. Empty file if none (the org-validate hook no-ops).
 6. **AGENTS.md** — render the *inner* content of
-   `templates/AGENTS.md.tmpl` (fill every `{{placeholder}}` from
+   `tools/harness/templates/AGENTS.md.tmpl` (fill every `{{placeholder}}` from
    the profile; drop sections whose data is empty; **do not include the marker lines** — the
    splice script owns them). Write the rendered block to a temp file, then:
    ```
@@ -343,8 +369,8 @@ Order matters; use the exact mechanics below.
    the new version): show a diff, ask keep-mine / take-new, and only on take-new re-run with
    `--force` (edited block saved to `<target>.seaa.bak`). Never pass `--force` unasked.
 7. **`.harness/agentstack.lock`** — JSON: `schema_version: 1` (layout of `.harness/` data;
-   bumped only when a release needs a migration), `se_harness` version (from plugin.json —
-   the version that last wrote this project's generated content),
+   bumped only when a release needs a migration), `se_harness` version (from plugin.json — on
+   Copilot, `tools/harness/plugin.json` — the version that last wrote this project's generated content),
    `initialized`/`updated` ISO dates, `profile` echo of key choices (methodology, stack,
    cloud, topology, `memory.structural_driver`), `components: {}` (Phase 3 fills this).
 
@@ -357,6 +383,8 @@ Summarize what was created vs. skipped (already existed). Then:
   non-code sources (Jira/Confluence/SharePoint/NAS), nothing is ingested yet — `/harness-mem-wiki`
   does that, separately, after bootstrap, because it needs credentials in the workspace
   `.env.harness`. Say which of the two applies so the user knows what comes next.
+- **AI evals**: report the harness-check and product-eval choices from Step 6b. `/harness-bootstrap`
+  scaffolds and validates product evals; `/harness-eval` runs them after setup.
 - Both → next: Phase 3 bootstrap (methodology + stack plugins + the structural-memory driver
   chosen in Step 6, if any), then `/harness-goal <goal>`.
 - Remind: fill `.env.harness`, commit `.harness/` + AGENTS.md, DON'T commit `.env.harness`.

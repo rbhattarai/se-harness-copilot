@@ -3,7 +3,6 @@ name: harness-mem-codebase-memory
 description: Install, register, index and refresh the codebase-memory-mcp structural-memory driver for one repo or a whole workspace — optionally linking the indexed repos with its cross-repo mode. Confirms every third-party install first.
 ---
 
-
 # /harness-mem-codebase-memory — codebase-memory-mcp install, index & refresh
 
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) is a **local** MCP server (one

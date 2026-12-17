@@ -143,7 +143,7 @@ If policy forces offline transfer, or `copilot plugin marketplace add` is blocke
    `tools/harness/` scripts) are plain files driven by prompts — no plugin required.
 
 > One-time org customization worth doing in the internal copy: fill
-> `registry/recommendations.json`'s org-specific entries later as your team learns which
+> `plugins/se-harness-copilot/registry/recommendations.json`'s org-specific entries later as your team learns which
 > internal tools map to which stacks.
 
 ---
@@ -171,7 +171,7 @@ assume sibling checkouts (`../workspace.yaml` lookup).
 
 ## Part 3 — The workspace manifest (`workspace.yaml`)
 
-Create `acme-loan-platform/workspace.yaml` from `se-harness-copilot/templates/workspace.yaml`. This is the
+Create `acme-loan-platform/workspace.yaml` from `se-harness-copilot/plugins/se-harness-copilot/templates/workspace.yaml`. This is the
 product-level file: topology, shared org context, and the **contract registry** that powers
 cross-repo impact checking. An acme-loan-platform-shaped example:
 
@@ -223,7 +223,7 @@ get it via clone; until then it can live uncommitted in the `acme-loan-platform/
 **Finer-grained than one unit per repo?** If a unit is itself a monorepo or modulith and you need
 to model components *inside* it (not just the repo as a whole), `workspace.yaml` supports an
 optional, additive `schemaVersion: 2` block with `components:`/`relationships:` sections — see the
-commented example at the bottom of `templates/workspace.yaml` and validate it with
+commented example at the bottom of `plugins/se-harness-copilot/templates/workspace.yaml` and validate it with
 `bash se-harness-copilot/plugins/se-harness-copilot/scripts/workspace-validate.sh`. This is opt-in and only needed
 past the simple one-unit-per-repo case above; `contracts:`/`contract-check.sh` are unaffected
 either way.
@@ -267,7 +267,7 @@ Expected results in the repo afterwards (verify each):
 ### 4.2 The Copilot CLI plugin (agents + skills + commands in one step)
 If you followed Part 1 you already have it — the framework is a **Copilot CLI
 plugin** ([plugins docs](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/about-cli-plugins); the plugin gives every Copilot
-CLI session: the **12-agent roster** (as `*.agent.md`), the **8 harness skills**
+CLI session: the **13-agent roster** (as `*.agent.md`), the **8 harness skills**
 (context-injector conventions, stack-detector, requirement-grill, memory-keeper,
 wiki-ingest/query/lint, coding-discipline), the **harness commands**
 (goal/init/scan/bootstrap/sync/export, also registered as CLI skills — `copilot harness-goal …`),
@@ -304,7 +304,7 @@ by the harness; this pointer never changes).
 ### 4.5 MCP (Jira/Confluence + GitHub)
 With your firm's approval, add `.vscode/mcp.json` (or user-level MCP config) with the
 Atlassian MCP server so story-writer flows can create Jira stories/XRay test cases. Reference:
-`se-harness-copilot/templates/mcp.json.tmpl`. Secrets via environment, never in the file.
+`se-harness-copilot/plugins/se-harness-copilot/templates/mcp.json.tmpl`. Secrets via environment, never in the file.
 
 ### 4.6 The two non-code repos (lighter treatment)
 - `config`: no `.harness/` needed. Add a short hand-written `AGENTS.md` explaining the
@@ -327,13 +327,13 @@ In each code repo:
 ```bash
 # 1. Vendor the scripts so the repo is self-contained (CI and the cloud agent can't reach ../)
 mkdir -p tools/harness
-cp ../se-harness-copilot/plugins/se-harness-copilot/scripts/{copilot-hook-adapter.sh,gate-check.sh,org-validate.sh,memory-log-commit.sh,contract-check.sh} tools/harness/
+cp ../se-harness-copilot/plugins/se-harness-copilot/scripts/{copilot-hook-adapter.sh,approval-guard.sh,hook-input.sh,req-approval.sh,approve-requirement.sh,eval-approval.sh,approve-eval-change.sh,run-state.sh,gate-check.sh,irreversible-cmd.sh,org-validate.sh,memory-log-commit.sh,contract-check.sh} tools/harness/
 
 # 2. Install the hook config
 mkdir -p .github/hooks
-cp ../se-harness-copilot/templates/copilot-hooks.json .github/hooks/se-harness.json
+cp ../se-harness-copilot/plugins/se-harness-copilot/templates/copilot-hooks.json .github/hooks/se-harness.json
 ```
-What you get: `preToolUse` — HITL gate (denies PR/push/deploy while no REQ is `approved`) and
+What you get: `preToolUse` — HITL gate (denies PR/push/deploy until a human creates a valid REQ approval record) and
 contract-check (denies push when a provided contract changed, listing consumers);
 `postToolUse` — org-rules feedback on edits and automatic commit/PR logging to the daily memory.
 
@@ -395,7 +395,7 @@ For a new feature/fix in, say, `backend-core`:
 1. In VS Code (backend-core), Copilot Chat agent mode → run the `/harness-goal` prompt file
    with your goal. It will grill you (answer honestly, including what's out of scope), read
    memory, then create `.harness/requirements/REQ-NNN.md` via `new-requirement.sh`.
-2. **You** review the REQ and flip `status: approved` — that is gate 1, and the PR template
+2. **You** review the REQ and run `bash tools/harness/approve-requirement.sh REQ-NNN` in your own terminal — that is gate 1, and the PR template
    asks for this file.
 3. Continue: story/test cases to Jira (Atlassian MCP), design, implementation (worktrees via
    `worktree-task.sh` if parallel tasks), tests. Cross-repo impact: run
@@ -481,8 +481,8 @@ copilot            # start a CLI session in the repo
    ```
    copilot harness-goal "Add CSV export to the reports page"
    ```
-   It grills, writes `.harness/requirements/REQ-001.md`, waits for **you** to flip
-   `status: approved`, then walks story → implement → test → PR with the gates enforced.
+   It grills, writes `.harness/requirements/REQ-001.md`, waits for **you** to approve it with
+   `approve-requirement.sh`, then walks story → implement → test → PR with the gates enforced.
 
 That's the whole difference: single-repo = Part 1 + this section; multi-repo = Parts 2–8.
 

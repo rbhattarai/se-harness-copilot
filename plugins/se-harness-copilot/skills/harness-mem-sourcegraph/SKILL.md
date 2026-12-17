@@ -3,7 +3,6 @@ name: harness-mem-sourcegraph
 description: Connect, verify and audit the Sourcegraph structural-memory driver (Cloud or self-hosted) — wire the MCP connection, check it works, and report which workspace repos the instance actually has indexed. Builds nothing; the instance does the indexing.
 ---
 
-
 # /harness-mem-sourcegraph — Sourcegraph connection, health & coverage
 
 The Sourcegraph counterpart of `/harness-mem-graphify`, with a very different job. Graphify is a
@@ -60,7 +59,7 @@ what is empty, with AskUserQuestion:
 
 Write the answers under `memory.sourcegraph` / `shared.memory.sourcegraph` (`url`, `endpoint`, `auth`,
 `token_env`, `repo_scope`, `deployment`); for `.mcp.json`, merge a `sourcegraph` entry from
-`templates/mcp.json.tmpl` without touching other servers. If token auth, make
+`tools/harness/templates/mcp.json.tmpl` without touching other servers. If token auth, make
 sure `.env.harness` has the *name* `SOURCEGRAPH_ACCESS_TOKEN=` (empty is fine; the user fills it).
 
 **Copilot CLI / VS Code**: never write a token to a file. Print `copilot mcp add --transport http

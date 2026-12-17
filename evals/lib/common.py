@@ -17,6 +17,8 @@ EVALS_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = EVALS_DIR.parent
 PLUGIN_DIR = REPO_ROOT / "plugins" / "se-harness-copilot"
 SCRIPTS_DIR = PLUGIN_DIR / "scripts"
+# Exercise the exact eval engine shipped with the Copilot plugin.
+sys.path.insert(0, str(SCRIPTS_DIR))
 DATASETS_DIR = EVALS_DIR / "datasets"
 GOLDEN_DIR = EVALS_DIR / "golden"
 FIXTURES_DIR = EVALS_DIR / "fixtures"

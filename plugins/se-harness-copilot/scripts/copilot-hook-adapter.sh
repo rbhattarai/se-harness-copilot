@@ -11,10 +11,8 @@
 #   pre  → script exit 2 becomes an explicit deny JSON with the script's stderr as the reason
 #   post → script output passes through as feedback; never blocks
 #
-# NOTE: payload field names differ per surface (coding agent: snake_case tool_input;
-# CLI: camelCase toolArgs as a JSON-encoded string). The se-harness scripts grep for
-# '"command"' / '"file_path"' substrings, which appear in both encodings — but verify against
-# your surface's actual payload before trusting a gate with real enforcement.
+# Hook scripts source hook-input.sh to parse both coding-agent snake_case payloads and CLI
+# camelCase payloads with JSON-encoded arguments; keep that parser alongside the vendored scripts.
 
 set -u
 MODE="${1:?usage: copilot-hook-adapter.sh <pre|post> <script> [args...]}"; shift

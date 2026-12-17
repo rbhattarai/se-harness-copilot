@@ -22,8 +22,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from common import (BASELINES_DIR, DATASETS_DIR, RESULTS_DIR, CaseResult, load_jsonl)  # noqa: E402
 
 LAYER1_FILES = ["l1_gates.jsonl", "l1_contracts.jsonl", "l1_hooks.jsonl", "l1_scaffold.jsonl",
-                "l1_grader_selftests.jsonl", "l1_pipeline.jsonl"]
-SEQUENTIAL_KINDS = {"pipeline_selftest"}      # they select the stand-in CLI through process environment
+                "l1_grader_selftests.jsonl", "l1_pipeline.jsonl", "l1_evalkit.jsonl",
+                "l1_project_evals.jsonl"]
+SEQUENTIAL_KINDS = {"pipeline_selftest", "evalkit_selftest", "project_eval"}
 LAYER2_FILE = "l2_artifacts.jsonl"
 LAYER3_FILE = "l3_goal_loop.jsonl"
 

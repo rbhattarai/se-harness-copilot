@@ -21,9 +21,39 @@ jobs:
           TESTS_COUNT_FILE=/tmp/tests-count bash tests/run-tests.sh
           echo "count=$(cat /tmp/tests-count)" >> "$GITHUB_OUTPUT"
 
+  shellcheck:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck
+        run: bash plugins/se-harness-copilot/scripts/lint-shell.sh --strict
+
+  evals-layer1:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Eval layer 1 (offline)
+        run: bash evals/run-evals.sh --layer 1 --jobs 4
+
+  portability-macos:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run test suite with BSD userland
+        run: bash tests/run-tests.sh
+
   tests-badge:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
+    needs: [test, shellcheck, evals-layer1, portability-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

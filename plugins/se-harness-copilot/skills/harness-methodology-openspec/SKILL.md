@@ -3,7 +3,6 @@ name: harness-methodology-openspec
 description: Install and initialize OpenSpec (Fission-AI/OpenSpec) for one repo or an entire se-harness workspace, gated on methodology:openspec actually being selected — setup only, /harness-goal drives the actual propose/archive lifecycle.
 ---
 
-
 # /harness-methodology-openspec — OpenSpec setup
 
 Get [OpenSpec](https://github.com/Fission-AI/OpenSpec) installed and initialized wherever

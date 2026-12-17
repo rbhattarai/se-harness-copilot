@@ -7,3 +7,9 @@
 .temp/
 # Per-task agent worktrees (worktree-task.sh)
 .worktrees/
+# Hook decision log, rotated locally and not part of project history
+.harness/logs/
+# Active run pointer is checkout-specific; run event history remains committed
+.harness/runs/ACTIVE
+# Local shell-lint checker state
+.harness/state/

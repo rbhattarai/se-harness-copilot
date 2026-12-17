@@ -11,14 +11,14 @@ contributions are licensed under the same terms.
 |---|---|
 | `plugins/se-harness-copilot/` | **Source of truth.** The Copilot plugin: agents, skills, commands, hooks, scripts. |
 | `.github/plugin/marketplace.json` | Marketplace manifest (Copilot's canonical location). Edit directly. |
-| `templates/` | Files the harness copies into user projects (`AGENTS.md.tmpl`, `workspace.yaml`, hooks, memory seeds). |
-| `registry/recommendations.json` | Stack-detection to companion-tooling recommendations used by `harness-bootstrap`. |
+| `plugins/se-harness-copilot/templates/` | Files the harness copies into user projects (`AGENTS.md.tmpl`, `workspace.yaml`, hooks, memory seeds). |
+| `plugins/se-harness-copilot/registry/recommendations.json` | Stack-detection to companion-tooling recommendations used by `harness-bootstrap`. |
 | `docs/` | Setup guide, surface matrix, and platform notes. |
 
 ## Development workflow
 
 1. **Fork and branch.** Create a topic branch off `main`.
-2. **Make your change** in `plugins/se-harness-copilot/` (or docs/templates/registry).
+2. **Make your change** in `plugins/se-harness-copilot/` (or docs).
    Each `harness-*` command exists twice: `commands/<name>.md` and
    `skills/<name>/SKILL.md` (Copilot registers commands as skills). Keep the bodies identical.
 3. **Test:** `bash tests/run-tests.sh`.
@@ -50,7 +50,7 @@ followed by a `vX.Y.Z` tag and a GitHub release.
   single lines. Tool scoping is carried as body guidance.
 - **Skills** (`skills/<name>/SKILL.md`): `name` + `description` frontmatter.
 - **Commands** (`commands/*.md`): reference scripts as `tools/harness/<script>.sh` (vendored
-  into the managed repo) and templates/registry via `../se-harness-copilot/`. Don't hardcode
+  into the managed repo) and bundled templates/registry via `../se-harness-copilot/plugins/se-harness-copilot/`. Don't hardcode
   absolute paths.
 - **Scripts** (`plugins/se-harness-copilot/scripts/*.sh`): POSIX-leaning bash, `set -eu`,
   no network calls. The plugin must keep working fully offline — see

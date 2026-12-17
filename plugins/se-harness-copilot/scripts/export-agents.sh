@@ -26,7 +26,7 @@ esac
 
 mkdir -p "$OUT"
 # Clean only files we own (se-harness roster names), so renamed agents leave no orphans.
-for f in "$AGENTS_DIR"/*.md; do rm -f "$OUT/$(basename "${f%.md}").$EXT"; done
+for f in "$AGENTS_DIR"/*.md; do b=$(basename "${f%.md}"); rm -f "$OUT/${b%.agent}.$EXT"; done
 
 COUNT=0
 for f in "$AGENTS_DIR"/*.md; do

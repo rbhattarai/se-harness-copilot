@@ -3,7 +3,6 @@ name: harness-mem-codegraph
 description: Install, register, index and refresh the CodeGraph structural-memory driver (colbymchenry/codegraph, or codegraph-ai/CodeGraph) for one repo or a whole workspace. Confirms every third-party install and the telemetry choice first.
 ---
 
-
 # /harness-mem-codegraph — CodeGraph install, index & refresh
 
 "CodeGraph" is the name of **two unrelated projects**. Never proceed on the name alone: confirm which

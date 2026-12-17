@@ -2,8 +2,6 @@
 name: harness-scan
 description: Scan an existing repo to detect stack, devops, cloud, topology, and org conventions; confirm with the user; merge into the harness profile and regenerate AGENTS.md.
 ---
-
-
 # /harness-scan — brownfield detection & profile merge
 
 Detect what this codebase actually uses and fold it into the harness. Re-runnable anytime
@@ -41,6 +39,10 @@ go to **Step 0a**. Otherwise, tell the user to run `/harness-init` first and sto
    `workspace.yaml`'s `shared:` block.
 
 ## Step 1 — Collect evidence
+Read the `structural-memory` skill before choosing or querying a structural-memory driver. The
+skill is the shared driver interface; use the configured driver when available and state clearly
+when the scan falls back to ordinary file search.
+
 **Per-repo** (the common case): run the deterministic collector (read-only, bounded output):
 ```
 bash tools/harness/scan-evidence.sh ${ARGUMENTS:-.}
@@ -48,19 +50,12 @@ bash tools/harness/scan-evidence.sh ${ARGUMENTS:-.}
 **Workspace-root** (from Step 0a): the evidence is already collected — `workspace-scan-
 evidence.sh` called `scan-evidence.sh` once per ready unit for you; don't re-run it.
 
-Either way, check `profile.yaml`'s `memory.structural_driver` (phase 4) first — if a specific
-driver was chosen at init, look for *that one* specifically rather than probing generically
-(per unit, at the workspace root). If it's still unset, fall back to checking for any
-available code-graph MCP server or the Graphify skill (CodeGraph / codebase-memory-mcp /
-Graphify) as before. A driver that is chosen but not connected or not indexed gets pointed at its
-command (`/harness-mem-codebase-memory`, `/harness-mem-codegraph`), never fixed from here. Either way, if found, index and pull its architecture summary (Graphify:
-`graphify-out/GRAPH_REPORT.md` or `graphify query`) — richer structure, but the scan MUST
-work without it. If the driver is Graphify and `graphify-out/` is missing or looks stale next
-to recent commits, say so and point at `/harness-mem-graphify` to build/refresh it — don't run
-`graphify` commands yourself here, this command only ever reads what already exists. If the driver
-is Sourcegraph and its tools are connected, a read-only `list_repos` call confirms this repo is on the
-instance and `keyword_search` can corroborate cross-repo usage of an internal library; if it isn't
-connected, say so (`/harness-mem-sourcegraph verify`) and continue without it.
+Either way, use the `structural-memory` skill (per unit, at the workspace root): **`status`** for the
+driver named by `profile.yaml`'s `memory.structural_driver` (phase 4) — if it is unset, probe for an
+available driver. **Ready** → use **`query`** for an architecture summary and, on Sourcegraph, to
+corroborate cross-repo usage of an internal library; the scan MUST work without structural memory.
+Anything else → say which state it is in and name its **`refresh`** command. This command only reads
+what already exists; it never builds, indexes or connects a driver itself.
 
 ## Step 2 — Detect (stack-detector skill)
 Reason over the evidence per the **stack-detector** skill: usage beats listing; version-aware;
@@ -72,7 +67,10 @@ Produce the proposal table (field | proposed value | evidence | confidence) cove
 Step 3, including modulith candidates and evidenced `components:`/`relationships:` entries),
 `stack.*`, `devops.*`, `cloud`, and the full `org:` section (internal libraries, preferred
 libraries, conventions — explicit from configs AND implicit inferred from code; `org.guardrails` is
-policy the user states, so never propose it).
+policy the user states, so never propose it). If "AI / LLM FEATURES" lists dependencies, verify
+they are actually called before proposing `evals.ai_features`; a dependency alone is not proof.
+If "SHELL SCRIPTS count" is greater than zero, report the count and whether ShellCheck is on PATH,
+and recommend `/harness-bootstrap`'s shell-lint row.
 
 Re-scans can find **new or changed** cross-unit relationships since the last run (a new
 import, a new compose `depends_on`) — propose additions/removals the same evidence-required
@@ -147,5 +145,6 @@ not to add yet, so they're findable next run.
 
 Either way: flag anything deferred (low-confidence rows the user skipped) at the end so it's
 findable next run. Suggest follow-ups: **`/harness-conventions`** (turns detected libraries and inferred
-conventions into scoped, enforced convention docs; scan itself never edits them); `wiki-ingest` for any conventions URL; Phase 3 bootstrap
-to install stack-matched plugins for newly detected tech.
+conventions into scoped, enforced convention docs; scan itself never edits them); `/harness-eval
+new-feature` for a confirmed AI feature; `wiki-ingest` for any conventions URL; Phase 3 bootstrap
+to install stack-matched plugins and optional shell lint for newly detected tech.

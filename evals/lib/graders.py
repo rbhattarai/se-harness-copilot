@@ -12,7 +12,7 @@ from common import Check
 REQ_SECTIONS = ["Context", "Refined requirement", "Acceptance criteria", "Out of scope",
                 "Impact", "Open questions"]
 
-# Placeholders copied from templates/requirement.md — any survivor means the agent skipped a field.
+# Placeholders copied from plugins/se-harness-copilot/templates/requirement.md — any survivor means the agent skipped a field.
 TEMPLATE_PLACEHOLDERS = [
     "REQ-000", "<title>", "<Why now", "<The unambiguous statement", "<testable criterion",
     "<explicitly excluded", "<Blast radius", "<anything the user deferred",

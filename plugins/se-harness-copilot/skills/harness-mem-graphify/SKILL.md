@@ -3,7 +3,6 @@ name: harness-mem-graphify
 description: Build and maintain Graphify structural-memory indexes for one repo or an entire se-harness workspace — install, extract, cluster/label, export full-symbol HTML, and merge per-repo graphs into a workspace-level graph.
 ---
 
-
 # /harness-mem-graphify — Graphify index build & merge
 
 Build and maintain [Graphify](https://github.com/Graphify-Labs/graphify) indexes for a

@@ -7,18 +7,19 @@ do the work; hooks make sure they can't ship without you.**
 [![license](https://img.shields.io/github/license/rbhattarai/se-harness-copilot?label=license&color=97ca00)](./LICENSE)
 [![CI](https://img.shields.io/github/actions/workflow/status/rbhattarai/se-harness-copilot/ci.yml?branch=main&label=CI)](https://github.com/rbhattarai/se-harness-copilot/actions/workflows/ci.yml)
 [![Copilot CLI](https://img.shields.io/badge/Copilot_CLI-se--harness--copilot-8957e5?logo=githubcopilot&logoColor=white)](./docs/setup-guide-copilot.md)
-[![agents](https://img.shields.io/badge/SDLC_agents-12-6f42c1)](./plugins/se-harness-copilot/agents)
+[![agents](https://img.shields.io/badge/SDLC_agents-13-6f42c1)](./plugins/se-harness-copilot/agents)
 [![HITL gates](https://img.shields.io/badge/HITL_gates-3_hook--enforced-blue)](./plugins/se-harness-copilot/hooks.json)
 [![platforms](https://img.shields.io/badge/macOS_%7C_Linux_%7C_Windows-supported-555)](./docs)
 [![privacy](https://img.shields.io/badge/telemetry-none-success)](./PRIVACY.md)
 
 AI coding agents are good at writing code and bad at process discipline. se-harness-copilot
 wraps a full software-engineering lifecycle around GitHub Copilot: it learns your project
-(scan + interview), builds a memory of your code and domain, staffs it with 12 specialized
+(scan + interview), builds a memory of your code and domain, staffs it with 13 specialized
 agents, and runs each goal through requirement → stories → implementation → tests → PR →
 deploy — pausing at **three human-approval gates that are enforced by hooks, not prompts**.
-The agent literally cannot open the PR, push, or deploy until *you* flip `status: approved`
-(the `preToolUse` hook returns a `permissionDecision` deny).
+The agent literally cannot open the PR, push, or deploy until *you* approve the requirement
+using `approve-requirement.sh`; the hook checks an approval record fingerprint, not just a
+status line the agent could write.
 
 The same goal loop scales from a single repo up to a whole product: single repo, mono-repo,
 modulith, multi-repo, and hybrid topologies all go through `harness-goal` the same way. Only
@@ -37,7 +38,9 @@ combined integration check before the usual gates will let anything ship.
   design → parallel implementation in isolated worktrees → unit/integration/e2e tests → PR →
   deploy. Three gates (requirement, PR evidence, deploy) are blocked by the hook until you
   approve.
-- **A 12-agent SDLC roster** — architect, story-writer, backend/frontend implementers,
+- **Resumable goal runs** — append-only run events record phases, gates, and tasks so interrupted
+  sessions can resume from their last completed step.
+- **A 13-agent SDLC roster** — architect, reviewer, story-writer, backend/frontend implementers,
   db-engineer, unit + integration testers, e2e planner/generator/healer, release-manager, and
   a workspace-orchestrator for multi-component requirements.
 - **3-tier memory** — committed project profile, append-only daily/topic logs with typed
@@ -98,10 +101,10 @@ copilot harness-goal "Add CSV export to the reports page"
 ```
 
 It writes `.harness/requirements/REQ-001.md` and the gate hook blocks PR/push/deploy until
-**you** flip `status: approved`.
+**you** approve the requirement with `bash tools/harness/approve-requirement.sh REQ-001`.
 
 **Multi-repo product** — clone all repos side-by-side and add a `workspace.yaml` (from
-[`templates/workspace.yaml`](./templates/workspace.yaml)), or run `harness-init` from an empty
+[`plugins/se-harness-copilot/templates/workspace.yaml`](./plugins/se-harness-copilot/templates/workspace.yaml)), or run `harness-init` from an empty
 workspace folder with a `repos.txt` listing the repos — it'll offer to clone them (opt-in,
 shows the plan, never overwrites). Then run `harness-init` again inside each code repo.
 
@@ -143,14 +146,14 @@ two-app loan product with a ready-made `workspace.yaml`; walkthrough in
 .github/plugin/marketplace.json      # this repo IS a Copilot plugin marketplace
 plugins/se-harness-copilot/          # the plugin (source of truth)
   plugin.json  hooks.json
-  agents/                            # 12-agent SDLC roster (*.agent.md)
+  agents/                            # 13-agent SDLC roster (*.agent.md)
   skills/                            # harness skills + each harness-* command as a skill
   commands/                          # the fourteen harness-* commands
   scripts/                           # gate-check, org-validate, memory-log, contract-check,
                                      # copilot-hook-adapter, workspace-*, render-block,
                                      # migrate (+ migrations/), doc-extract, decision-review, ...
-registry/recommendations.json        # profile → plugin mappings (recommender data)
-templates/                           # profile/env/requirement/AGENTS/mcp/workspace/hooks + memory seeds, conventions
+plugins/se-harness-copilot/registry/ # profile → plugin mappings (recommender data)
+plugins/se-harness-copilot/templates/ # profile/env/requirement/AGENTS/mcp/workspace/hooks + memory seeds, conventions
 docs/                                # setup guide, surface matrix, platform notes, demo guide
 tests/run-tests.sh                   # test suite run in CI
 evals/                              # regression evals: Layer 1 offline, Layers 2-3 model-backed

@@ -10,7 +10,31 @@ you orchestrate the phase agents, own the artifacts, and stop at the three ⛔ g
 human explicitly approves. Never skip, reorder, or merge gates. Every phase output is a file
 with status frontmatter — never chat-only.
 
+## Run state — resumable and auditable (every step below)
+The loop's progress lives in `.harness/runs/<RUN-ID>/events.jsonl` (append-only, committed),
+written with `bash tools/harness/run-state.sh`, so a crashed or compacted session resumes from
+the record, not from memory:
+- First run `run-state.sh resume`. Exit 0: show its summary and ask whether to resume at `next:`
+  or close it as abandoned before starting fresh. Exit 1: run `run-state.sh start "<goal>"`.
+- Entering a step, record `run-state.sh phase <name> started`; leaving it, record `done`,
+  `skipped` with reason, or `failed` with the error. Names by step: preflight, grill, deep-dive,
+  triage, plan, refine, story, implement, review, e2e, pr, verify, deploy, close.
+- After step 3 creates the REQ, run `run-state.sh bind REQ-NNN`. Record worktree tasks with
+  `run-state.sh task <task> <in-progress|done|blocked> [worktree]`.
+- **Approval is the human's act.** Gate 1 is recorded only by the user's own
+  `approve-requirement.sh` invocation. Never run it or edit approval records yourself. Gates 2
+  and 3 are recorded only after the user explicitly approves in this session; record a rejection
+  if they decline. Never treat silence, previous approval, or a request to continue as approval.
+- A gate applies only to the REQ named in the current branch (`feat/REQ-NNN-*`); otherwise use
+  the REQ id in the commit message. Never use approval for one REQ to unlock another REQ's work.
+- At step 10, close with `run-state.sh close done`; if the user abandons the run, close it as
+  `abandoned`.
+
 ## 0. Preflight — conventions & memory  *(before anything else — cheap, read-only)*
+Read the `structural-memory` skill before checking or querying tier-1 code memory. Use the
+configured driver's documented interface; don't default to Graphify-specific instructions when
+another driver is configured.
+
 ### 0a. Conventions
 Read `org.convention_docs` in `profile.yaml` — it already includes the workspace-scope docs, each
 with a path relative to this repo. If `workspace.yaml` exists and its `shared.org.convention_docs`
@@ -28,25 +52,9 @@ tests → `e2e-playwright`, API → `dotnet`, schema → `db-*`, plus any `lib-*
 ### 0b. Memory readiness
 Establish what memory actually exists, so the grill and deep-dive use it instead of discovering
 mid-run that it was never built. Check, without building or ingesting anything:
-- **Code memory (tier 1)** — `memory.structural_driver` (or `shared.memory.structural_driver`):
-  - Graphify → `graphify-out/graph.json` + `GRAPH_REPORT.md` exist? mtime older than the latest
-    commits → stale.
-  - MCP drivers (codebase-memory-mcp, CodeGraph) → is that server's tool actually among your
-    tools this session? Not connected → `/harness-mem-codebase-memory` / `/harness-mem-codegraph`
-    (registration and restart). codebase-memory-mcp: `index_status` / `list_projects` shows whether this
-    repo is indexed; its watcher only covers the project of the open session, so other repos can be
-    stale — suggest `--refresh`. CodeGraph (colbymchenry): `codegraph_status`, if enabled, or a missing
-    `.codegraph/` means not indexed. Note CodeGraph lists only `codegraph_explore` unless
-    `CODEGRAPH_MCP_TOOLS` is set.
-  - Sourcegraph → are its tools (`mcp__sourcegraph__*`: `keyword_search`, `find_references`,
-    `list_repos`, ...) connected this session? If so call `list_repos` for this repo (and each
-    unit in `workspace.yaml`): a repo that is **not on the instance** is a gap — Sourcegraph
-    cannot answer for it. Not connected → "not connected: run `/harness-mem-sourcegraph verify`". Repo
-    not on the instance → point at `/harness-mem-sourcegraph coverage`. There is no local index to be stale, but it reflects the instance's
-    default branch, not this working tree.
-  - `null`/deferred → "none configured" (valid; Grep/Glob fallback, said plainly later).
-  - Any other memory tool the project wired in `.mcp.json` (e.g. a mem0-style server) counts as
-    available if its tools are present; use it, don't assume its semantics beyond its tool docs.
+- **Code memory (tier 1)** — use the `structural-memory` skill's `status` operation for the configured driver.
+  - The skill reports the driver's readiness and documented interface; do not re-derive driver-specific
+    status checks here.
 - **Non-code memory (tier 3 wiki)** — workspace-root and repo `.harness/memory/wiki/index.md`
   exist and list pages? Compare with `workspace.yaml`'s `shared:` sources
   (`jira_project`, `confluence_spaces`, `sharepoint_sites`, `nas_*_paths`): sources configured
@@ -56,7 +64,7 @@ mid-run that it was never built. Check, without building or ingesting anything:
 
 Print one compact status (tier | driver/source | state: ready / stale / not built / not
 configured). For **stale or not built** items that this goal plausibly needs, ask once
-(AskUserQuestion) whether to run the fix now — `/harness-mem-graphify` (code) and/or
+(AskUserQuestion) whether to run the driver's **`refresh`** command (code) and/or
 `/harness-mem-wiki <source>` (non-code) — or continue; both are opt-in and may be slow, so
 continuing is always allowed. Don't re-ask within the run, and never build or ingest silently.
 Then do a **light pre-grill lookup** with whatever is ready: a quick structural query for the
@@ -71,31 +79,18 @@ behavior, conflicts with prior decisions (wiki-query + org conventions + the ste
 stop when testable — over-grilling erodes trust.
 
 ## 2. Deep-dive memory — build the impact map (workspace-orchestration plan §5.2)
-- **Structural**: query the configured tier-1 driver (`memory.structural_driver`) for impacted
-  files, callers, blast radius — concretely, by driver, not Grep/Glob by default:
-  - **Graphify** (CLI/flat-file, not MCP): read `graphify-out/graph.json` and
-    `GRAPH_REPORT.md` directly, or run `graphify query <symbol-or-file>` via Bash for a
-    live, targeted query. If `graphify-out/` is missing or stale (mtime older than recent
-    commits), that's a gap to flag in the impact map, not a reason to stop — note it, suggest
-    `/harness-mem-graphify`, and fall back to Grep/Glob for *this* goal only.
-  - **codebase-memory-mcp or a CodeGraph variant** (MCP-based): look for that server's own
-    tool in your available tools (`mcp__<server-name>__*`) and call it. If the configured
-    driver's MCP server isn't actually connected this session, that's the same kind of gap as
-    Graphify above — flag it, don't silently fall back without saying so.
-  - **Sourcegraph** (remote MCP): use its tools for the impact map — `keyword_search` /
-    `nls_search` for callers and usages **across every repo on the instance in one query** (this
-    is its strength for a multi-repo workspace), `go_to_definition` / `find_references` for symbol
-    blast radius, `read_file` / `list_files` for a repo you haven't cloned, `commit_search` /
-    `diff_search` for history. Prefix queries with `memory.sourcegraph.repo_scope` if set. Treat
-    results as an index of the instance's default branch: confirm against the local files before
-    citing them, and say so for any repo not on the instance (Grep/Glob for those, stated plainly).
-  - **`null`/deferred, or the configured driver is unavailable**: Grep/Glob is the honest
-    fallback here — say so in the impact map rather than presenting it as equivalent to a real
-    structural query.
+- **Structural**: the `structural-memory` skill's **`impact`** operation (and **`query`** for the
+  goal's key nouns) on the configured driver — impacted files, callers, blast radius, concretely, not
+  Grep/Glob by default. A driver step 0b found not ready is a gap to record in the impact map, not a
+  reason to stop: name its **`refresh`** command and use Grep/Glob for *this* goal, labelled as text
+  search. Indexed results are leads — confirm them against the local files before citing them.
 
   If `workspace.yaml` exists, check its `contracts:`/`relationships:` for provides/consumes
   (contract impact) and identify which declared **components/units** this goal plausibly
   touches.
+- When delegating design to the architect, include the structural-memory driver's status and
+  the relevant **query** and **impact** results in the delegation message; agents cannot assume
+  they can load the skill themselves.
 - **Domain**: `wiki-query` (checks the workspace-level wiki when one exists, plus this repo's
   own — the skill handles both locations) for related PRDs, decisions, contradictions.
 - **Session**: `MEMORY.md` + recent daily logs for prior attempts (`[[...]] causes [[...]]` chains).
@@ -182,27 +177,44 @@ summary, deep-dive impact map, `openspec_change_id: <change-id>` in frontmatter,
 that keeps a single-repo goal exactly as simple as today:
 - **Impact map names 0-1 components**: continue below unchanged. No workspace plan file, no
   extra ceremony, ever.
-- **Impact map names 2+ components**: also render `templates/workspace-plan.md` into
+- **Impact map names 2+ components**: also render `tools/harness/templates/workspace-plan.md` into
   `REQ-NNN/workspace-plan.md` — one row per impacted component (owner, outcome, `depends_on`,
   evidence), every row starting at `status: pending`. Present it **alongside** the REQ for the
   same approval below, not as a second gate.
 
 **Stop and present it** (REQ, and workspace-plan.md if one was created — for OpenSpec, point at
 `openspec/changes/<change-id>/proposal.md` and `specs/` alongside it, since that's where the
-real spec content lives, not in the REQ itself). Only the user flips status to `approved` —
-record `approved` verbatim from their reply; assumptions you made go under "resolved by agent
+real spec content lives, not in the REQ itself). Only the user approves Gate 1: after presenting
+the REQ and any workspace plan, ask them to run `bash tools/harness/approve-requirement.sh
+REQ-NNN` in their own terminal. Never invoke this command as the agent and never edit the
+approval record. The command records approval plus a fingerprint of the approved content;
+edits to that content require re-approval. Assumptions you made go under "resolved by agent
 default" so the gate shows them. For OpenSpec, this approval **is** the review OpenSpec's own
 docs say should happen before `/opsx:apply` — step 5 below deliberately never runs
 `/opsx:apply` itself (se-harness's own worktree-isolated, gate-enforced implementer agents do
 the actual coding, same as any other methodology, reading `tasks.md` as their task source), so
 there's no second OpenSpec-side approval to collect; don't ask twice for one decision.
-`gate-check.sh` blocks push/PR/deploy while nothing is approved, and — once a workspace plan
+After Gate 1, bind the run with `bash tools/harness/run-state.sh bind REQ-NNN`.
+`gate-check.sh` scopes each push/PR/deploy to the REQ in the branch name (or commit message when
+the branch names none); an approval for another REQ never unlocks this work. It blocks
+push/PR/deploy while nothing is approved, and — once a workspace plan
 exists for this REQ — while any of its rows haven't reached `status: done` either.
 
 ## 4. Story + test cases  *(story-writer agent)*
 Delegate to **story-writer**: Jira story + XRay/Zephyr test cases via Atlassian MCP (tracker =
 system of record; local copies in `REQ-NNN/`). Story key + test-case keys land in the REQ
 frontmatter. The story ID threads through branch names, commits, and the PR from here on.
+
+**AI features** (the REQ adds or changes behaviour that an LLM produces — a prompt, a model, a
+retrieval step, an agent tool — and `evals/eval.config.json` exists): story-writer also writes the
+**eval cases** for it, next to the test cases. List the eval feature names in the REQ's
+`ai_features:` frontmatter (`/harness-eval new-feature <name>` first if one is new). For each
+acceptance criterion the model is responsible for, add at least one case with
+`"req": "REQ-NNN"` via `/harness-eval add-case`: a `should` case and, where it matters, a
+`should_not` case, each with a `reference` answer that proves it is solvable. Cases start as
+`capability`; graduate them to `regression` with `promote`, never by hand-editing. Rubric changes
+are separate: propose them and have the user approve with
+`approve-eval-change.sh rubric <feature>`.
 
 ## 5. Design + implement  *(architect → implementers, isolated worktrees)*
 
@@ -245,13 +257,30 @@ sibling repo from here, it says so and falls back to the step-5 handoff: tell th
 4. Merge task branches back sequentially into the REQ integration branch; run **unit-tester**
    then **integration-tester** on the merged result. `worktree-task.sh remove` each done task
    (it refuses on uncommitted work — that's deliberate).
-5. Automated gate (no human needed): full test suite green, lint clean, org-validate clean,
+5. Automated gate (no human needed): full test suite green, lint clean (including
+   `bash tools/harness/lint-shell.sh` when the diff touches `*.sh` and shell lint is enabled;
+   if it uses the `bash -n` fallback, report that it was syntax-only), org-validate clean,
    and `bash tools/harness/contract-check.sh --` clean — if a provided contract
    changed, list the impacted consumer units in the REQ and create linked consumer tasks
    before proceeding. **Convention review**: check the diff against the matching convention
    docs' MUST rules and library catalog (hand-rolled code where a catalog entry exists is a
    violation); list each finding with the rule number it cites. Red anything → back to the
    owning agent, not onward.
+6. **Design review** *(size M or L; skip for S)*: after automated tests pass, delegate to
+   **reviewer** for a read-only review scoped to the REQ's merged diff. It checks scope and
+   simplicity (each changed line traces to an acceptance criterion), clean code, and
+   SOLID/design-pattern smells introduced by this diff—not ideals or pre-existing code—and
+   follows the confirmed `design-principles` convention doc when one exists. Write findings to
+   `REQ-NNN/review.md`. `block`/`fix` findings go to the owning implementer; rerun affected tests
+   and reviewer once. If a second round is still red, surface it to the user rather than looping.
+   List `note` findings in PR evidence; reviewer never edits. For size S, record "skipped: size S".
+7. **AI-eval gate** *(only when the REQ lists `ai_features`)*: run
+   `bash tools/harness/eval-run.sh run --feature <f> --compare` for each listed feature, then
+   `bash tools/harness/eval-run.sh gate --req REQ-NNN`. State the cost estimate first. If exit 3
+   hits the budget cap, ask the user whether to continue or stop. A regression, unapproved
+   rubric, stale results, or failing REQ case goes back to the implementer with case IDs; never
+   make it pass by editing cases, rubrics, or baselines. `unknown` judge verdicts are reported
+   for human review, never counted as passes.
 
 ## 6. E2E tests  *(planner → generator → healer)*
 **OpenSpec REQ**: `openspec/changes/<change-id>/specs/`'s scenarios are already written in a
@@ -266,12 +295,18 @@ workspace-orchestrator's integration check (step 5, item 4) exercises — don't 
 narrower e2e suite that only covers this repo's slice.
 
 ## 7. Pull request  ⛔ HITL GATE 2
-Present the evidence table: diff summary, unit/integration/e2e results, org-rule compliance, convention-doc compliance (rule numbers cited; areas with no confirmed doc),
-anything hand-rolled because no internal component fit. If `workspace-plan.md` exists, include
+Present the evidence table, including an explicit **design review** column (findings fixed/open
+notes, or "skipped: size S") and AI-eval results when applicable (per feature: pass^k,
+regressions vs baseline, unknowns, cost, results file—or "no AI features"). Also include diff
+summary, unit/integration/e2e results, org-rule compliance, convention-doc compliance (rule
+numbers cited; areas with no confirmed doc), and anything hand-rolled because no internal
+component fit. If `workspace-plan.md` exists, include
 its current row statuses **and** `integration:` result in the evidence — `gate-check.sh` blocks
 the PR itself while any row isn't `done` or `integration:` isn't `passed` (phase 8, §5.4: rows
 done in isolation is not the same as the pieces working together), so this is worth surfacing
-before the user even asks. On approval: draft PR via GitHub MCP, titled with REQ + story key.
+before the user even asks. After explicit approval, record
+`bash tools/harness/run-state.sh gate gate2 passed "<name>"` (or `rejected` if declined), then
+draft PR via GitHub MCP, titled with REQ + story key.
 
 ## 8. Local verify
 Generate/update docker-compose; build and run the whole app locally — if `workspace-plan.md`
@@ -281,8 +316,10 @@ pre-deploy confirmation, not a separate narrower check. Smoke-check the REQ's
 acceptance criteria end-to-end. Attach results to the PR.
 
 ## 9. Cloud deploy  ⛔ HITL GATE 3  *(release-manager agent)*
-Approval must be explicit **in this session** — prior approvals don't carry over. Delegate to
-**release-manager**: version, release notes from the REQ/story, checklist, deploy via the
+Approval must be explicit **in this session** — prior approvals don't carry over. Record the
+decision with `bash tools/harness/run-state.sh gate gate3 passed "<name>"` (or `rejected` if
+declined), then delegate to **release-manager**: version, release notes from the REQ/story,
+checklist, deploy via the
 profile's provider plugin, watch rollout, documented rollback on failure.
 
 ## 10. Close the loop  *(memory-keeper skill)*
@@ -296,3 +333,5 @@ passed), locate and follow the installed `/opsx:archive` command the same way st
 canonical once the change is live. Append the day's entry: what shipped, decisions, dead ends,
 typed links (`[[REQ-NNN]] solves [[...]]`). If domain knowledge changed, wiki-ingest the delta.
 Commits/PRs were auto-logged by the post-commit hook — don't duplicate them.
+Record `bash tools/harness/run-state.sh phase close done`, then
+`bash tools/harness/run-state.sh close done`.

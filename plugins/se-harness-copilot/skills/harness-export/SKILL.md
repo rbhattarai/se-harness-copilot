@@ -3,7 +3,6 @@ name: harness-export
 description: Export the harness to another AI client — Copilot agent profiles, Cursor rules — with an honest capability report of what does and doesn't carry over.
 ---
 
-
 # /harness-export — cross-client export (Phase 7)
 
 Export this project's harness for the client named in `$ARGUMENTS`. AGENTS.md is the shared
@@ -60,8 +59,8 @@ does not block**, other non-zero exits fail-closed. Export via the bundled adapt
 wire the scripts in directly:
 ```
 mkdir -p tools/harness .github/hooks
-cp tools/harness/{copilot-hook-adapter.sh,gate-check.sh,irreversible-cmd.sh,org-validate.sh,memory-log-commit.sh,contract-check.sh} tools/harness/
-cp templates/copilot-hooks.json .github/hooks/se-harness.json
+cp tools/harness/{copilot-hook-adapter.sh,approval-guard.sh,hook-input.sh,req-approval.sh,approve-requirement.sh,eval-approval.sh,approve-eval-change.sh,run-state.sh,gate-check.sh,irreversible-cmd.sh,org-validate.sh,memory-log-commit.sh,contract-check.sh} tools/harness/
+cp tools/harness/templates/copilot-hooks.json .github/hooks/se-harness.json
 ```
 Tell the user to verify the gate actually denies (payload field names differ between the
 coding agent and CLI surfaces) and that hooks do NOT run in VS Code Chat. Cursor/codex: no

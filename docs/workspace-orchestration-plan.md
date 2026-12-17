@@ -74,7 +74,7 @@ separately-cloned repos) rather than mono-repo. Two real gaps surfaced, both in
 This revision folds in six changes from a review against the se-harness codebase as of commit
 `dc5bf87`, before any implementation started:
 
-1. **§3 — the manifest is additive, not a replacement.** Today's `templates/workspace.yaml`
+1. **§3 — the manifest is additive, not a replacement.** Today's `plugins/se-harness-copilot/templates/workspace.yaml`
    (`workspace:` + flat `units:` + `contracts:`) is read literally by `contract-check.sh` and is
    already documented and in use (including the user's own `finance-portal` trial). The new
    `components:`/`relationships:` model is a new, optional section layered onto the existing file,
@@ -218,7 +218,7 @@ This example illustrates the concepts, not a finalized schema. The design should
 se-harness profiles, lockfiles, generated-file conventions, and migration patterns where possible.
 The manifest must not contain credentials.
 
-> **Implemented in phase 1** (`templates/workspace.yaml`, `plugins/se-harness-copilot/scripts/
+> **Implemented in phase 1** (`plugins/se-harness-copilot/templates/workspace.yaml`, `plugins/se-harness-copilot/scripts/
 > workspace-validate.sh`): the `schemaVersion`/`components`/`relationships` keys above, and a
 > validator enforcing uniqueness, boundary-type/path validity, and the evidence requirement below.
 
@@ -318,7 +318,7 @@ until the user has identified it and the relevant access and integration are sup
 ### 4.5 Select and configure structural memory (tier 1 only)
 
 This step configures **only the tier-1 structural-memory driver** — Graphify, codebase-memory-mcp,
-or CodeGraph, per the registry's existing bake-off entry (`registry/recommendations.json` →
+or CodeGraph, per the registry's existing bake-off entry (`plugins/se-harness-copilot/registry/recommendations.json` →
 `memory.structural`). It does not touch tiers 2/3:
 
 - **Tier 1 (structural, this step)**: a code-structure/code-graph tool for navigating symbols,
@@ -580,7 +580,7 @@ and gated on `tests/run-tests.sh` passing — this repo's existing contribution 
 as one large orchestrator-subsystem drop.
 
 1. ✅ **Workspace model** (additive) — IMPLEMENTED, commit `dd17e81`: extended
-   `templates/workspace.yaml` with the optional `schemaVersion`/`components`/`relationships` keys;
+   `plugins/se-harness-copilot/templates/workspace.yaml` with the optional `schemaVersion`/`components`/`relationships` keys;
    `contract-check.sh` and every existing consumer keep working unchanged against
    `units:`/`contracts:`. `plugins/se-harness-copilot/scripts/workspace-validate.sh` validates the new
    sections (no-op on a manifest with no `schemaVersion`); covered by `tests/run-tests.sh`,
@@ -610,12 +610,13 @@ as one large orchestrator-subsystem drop.
    `null` (deferred — valid). Init never installs anything; `/harness-bootstrap` reads the
    recorded choice back and skips re-asking, going straight to installing that one driver.
    `/harness-scan` reads it too, to look for that specific driver instead of probing
-   generically. `templates/AGENTS.md.tmpl` names the chosen driver in its generated Memory
+   generically. `plugins/se-harness-copilot/templates/AGENTS.md.tmpl` names the chosen driver in its generated Memory
    section when set, falling back to generic wording when not. No change to tiers 2/3.
 5. ✅ **Task planning** — IMPLEMENTED: `/harness-goal` step 2 builds an evidence-backed impact
    map (component, evidence, confidence); step 3 applies §5.0 — 0-1 components continues
-   exactly as before (no new file, no ceremony), 2+ components renders `templates/
-   workspace-plan.md` into `REQ-NNN/workspace-plan.md` (one grep-able row per component,
+   exactly as before (no new file, no ceremony), 2+ components renders
+   `plugins/se-harness-copilot/templates/workspace-plan.md` into `REQ-NNN/workspace-plan.md`
+   (one grep-able row per component,
    `status: pending`/`in-progress`/`done`/`blocked`), presented for the **same** approval as
    the REQ, not a second gate. `gate-check.sh` now also blocks push/PR/deploy while any
    approved REQ's workspace-plan.md has a row that isn't `done` — a REQ with no such file is
@@ -675,7 +676,7 @@ as one large orchestrator-subsystem drop.
   (no schemaVersion) exits 0", "contract-check: additive manifest, no contract change, exits
   0" and "...still flags a real contract change" (`tests/run-tests.sh`, phase 1).
 - ✅ **The workspace model can represent single repo, monorepo, modulith, multi-repo, and
-  hybrid structures.** `templates/workspace.yaml`'s `topology:` comment lists all five;
+  hybrid structures.** `plugins/se-harness-copilot/templates/workspace.yaml`'s `topology:` comment lists all five;
   `/harness-init` Step 3 detects/confirms each explicitly (modulith via a direct question,
   hybrid via the combined confirmation); worked through in
   setup guide Part 3a.

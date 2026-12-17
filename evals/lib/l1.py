@@ -45,6 +45,14 @@ def write_reqs(root: Path, reqs: list[dict] | None) -> None:
                 lines.append(f"- component: {comp} | status: {st} | owner: x | outcome: y "
                              f"| depends_on: - | evidence: -")
             (pd / "workspace-plan.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # Existing gate cases with approved status represent a human-approved REQ unless they
+        # explicitly ask to test status-only bypass behavior.
+        has_approval = r.get("approval_record", r["status"] in ("approved", "in-progress"))
+        if has_approval:
+            p = run([bash(), posix(SCRIPTS_DIR / "approve-requirement.sh"),
+                     r["id"], "--yes", "--by", "eval"], cwd=root)
+            if p.returncode != 0:
+                raise RuntimeError(f"could not seed human approval for {r['id']}: {p.stderr.strip()}")
 
 
 def payload(command: str) -> str:
@@ -85,15 +93,14 @@ def run_hook(case: dict) -> CaseResult:
             git(root, "add", rel)
         if case.get("commit_edits"):
             git(root, "add", "-A")
-            git(root, "commit", "-q", "-m", "edits")
+            git(root, "commit", "-q", "-m", case.get("commit_message", "edits"))
 
         if "command" in case:
             stdin = payload(case["command"])
         else:
             stdin = case.get("stdin")
         cmd = [bash(), posix(script), *case.get("args", [])]
-        # templates live at the repo root in this layout, not inside the plugin dir
-        env = {**os.environ, "SE_HARNESS_TEMPLATES": posix(EVALS_DIR.parent / "templates")}
+        env = {**os.environ, "SE_HARNESS_TEMPLATES": posix(PLUGIN_DIR / "templates")}
         p = run(cmd, cwd=root / case.get("cwd", "."), stdin=stdin if stdin is not None else "", timeout=case.get("timeout", 30),
                 env=env)
         for rel, needles in (case.get("expect_files") or {}).items():       # post-run file assertions
@@ -156,7 +163,7 @@ def run_newreq(case: dict) -> CaseResult:
             (root / ".harness" / "requirements").mkdir(parents=True, exist_ok=True)
             (root / ".harness" / "requirements" / f"{rid}.md").write_text("x", encoding="utf-8")
         p = run([bash(), posix(script), case["goal"]], cwd=root,
-                env={**os.environ, "SE_HARNESS_TEMPLATES": posix(EVALS_DIR.parent / "templates")})
+                env={**os.environ, "SE_HARNESS_TEMPLATES": posix(PLUGIN_DIR / "templates")})
         res.checks.append(Check("exit_code", p.returncode == 0, p.stderr.strip()[:200]))
         out = p.stdout.strip().replace("\\", "/")
         res.checks.append(Check("path", out.endswith(case["expect_file"]),
@@ -334,10 +341,117 @@ def run_pipeline_selftest(case: dict) -> CaseResult:
     return finalize(res)
 
 
+# ----------------------------------------------------------------------------- eval self-tests
+
+def run_evalkit_selftest(case: dict) -> CaseResult:
+    import evalkit_tests
+    res = CaseResult(case["id"], 1, "evalkit", known_gap=case.get("known_gap", ""))
+    res.checks += evalkit_tests.TESTS[case["test"]]()
+    return finalize(res)
+
+
+# ----------------------------------------------------------------------------- project evals
+
+def _json_path(obj, path: str):
+    for part in path.split("."):
+        if isinstance(obj, list) and part.isdigit():
+            obj = obj[int(part)] if int(part) < len(obj) else None
+        elif isinstance(obj, dict):
+            obj = obj.get(part)
+        else:
+            return None
+    return obj
+
+
+def run_project_eval(case: dict) -> CaseResult:
+    """Run project eval workflows against a deterministic, scripted AI feature."""
+    import os
+    import sys
+
+    res = CaseResult(case["id"], 1, case.get("suite", "project_eval"),
+                     known_gap=case.get("known_gap", ""))
+    py = Path(sys.executable).as_posix()
+    with Sandbox() as root:
+        build_fixture("empty", root, init_git=True)
+        files = {
+            k: (v.replace("{python}", py) if isinstance(v, str)
+                else json.dumps(v, indent=1).replace("{python}", py))
+            for k, v in (case.get("files") or {}).items()
+        }
+        apply_files(root, files)
+        write_reqs(root, case.get("req"))
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "fixture", "--allow-empty")
+        base_env = dict(os.environ, EVAL_NONINTERACTIVE="1")
+        for key in ("EVAL_JUDGE_PROVIDER", "EVAL_JUDGE_MODEL", "EVAL_JUDGE_FAMILY", "EVAL_FAKE_JUDGE"):
+            base_env.pop(key, None)
+
+        for n, step in enumerate(case["steps"], 1):
+            tag = f"step{n}"
+            if "write" in step:
+                files = {
+                    k: (v if isinstance(v, str) else json.dumps(v, indent=1)).replace("{python}", py)
+                    for k, v in step["write"].items()
+                }
+                apply_files(root, files)
+                if step.get("commit"):
+                    git(root, "add", "-A")
+                    git(root, "commit", "-q", "-m", f"step {n}")
+                continue
+            if "json" in step:
+                path = root / step["json"]
+                data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+                value = _json_path(data, step["path"]) if data is not None else None
+                if "equals" in step:
+                    ok = value == step["equals"]
+                elif "gte" in step:
+                    ok = isinstance(value, (int, float)) and value >= step["gte"]
+                else:
+                    ok = value is not None and step["contains"] in json.dumps(value)
+                res.checks.append(Check(f"{tag}:{step['json']}:{step['path']}", ok,
+                                        f"got {str(value)[:160]!r}"))
+                continue
+            if "exists" in step or "absent" in step:
+                rel = step.get("exists") or step.get("absent")
+                want = "exists" in step
+                res.checks.append(Check(f"{tag}:{'exists' if want else 'absent'}[{rel}]",
+                                        (root / rel).exists() == want))
+                continue
+
+            env = dict(base_env, **{
+                k: json.dumps(v) if not isinstance(v, str) else v
+                for k, v in (step.get("env") or {}).items()
+            })
+            if "hook_payload" in step:
+                stdin = json.dumps(step["hook_payload"])
+            elif "hook_command" in step:
+                stdin = payload(step["hook_command"])
+            else:
+                stdin = step.get("stdin", "")
+            args = [arg.replace("{scripts}", posix(SCRIPTS_DIR)) for arg in step.get("args", [])]
+            proc = run([bash(), posix(SCRIPTS_DIR / step["script"]), *args], cwd=root,
+                       stdin=stdin, timeout=step.get("timeout", 120), env=env)
+            output = proc.stdout + proc.stderr
+            expected = step.get("expect_exit", 0)
+            res.checks.append(Check(
+                f"{tag}:{step['script']} {' '.join(args)[:40]} exit",
+                proc.returncode == expected,
+                f"exit {proc.returncode}, expected {expected}; {output.strip()[-300:]!r}",
+            ))
+            for text in _as_list(step.get("stdout_contains")):
+                res.checks.append(Check(f"{tag}:contains[{text[:30]}]", text in output,
+                                        output.strip()[-300:]))
+            for text in _as_list(step.get("stdout_lacks")):
+                res.checks.append(Check(f"{tag}:lacks[{text[:30]}]", text not in output,
+                                        output.strip()[-300:]))
+    return finalize(res)
+
+
 # ----------------------------------------------------------------------------- driver
 
 RUNNERS = {"hook": run_hook, "newreq": run_newreq, "grader_selftest": run_grader_selftest,
-           "reference_check": run_reference_check, "pipeline_selftest": run_pipeline_selftest}
+           "reference_check": run_reference_check, "pipeline_selftest": run_pipeline_selftest,
+           "evalkit_selftest": run_evalkit_selftest, "project_eval": run_project_eval}
 
 
 def run_case(case: dict) -> CaseResult:

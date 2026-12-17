@@ -2,8 +2,6 @@
 name: harness-sync
 description: Detect drift between the project and its harness — stack changes, new recommendations, template updates, memory health — and refresh only generated content after confirmation.
 ---
-
-
 # /harness-sync — Phase 6 drift detection & refresh
 
 Keep the harness aligned with reality as the project evolves. **Diff first, ask, then apply**;
@@ -30,6 +28,11 @@ user to run `/harness-init` and stop.
    applied | skipped — in addition to each unit's own Step 5 report.
 
 ### Step 0b — Version stamp check
+First confirm the plugin assets resolve (`tools/harness/templates/profile.yaml`,
+`tools/harness/registry/recommendations.json`). If not, apply `/harness-init` Step 0a — a repo vendored
+before templates were bundled needs `tools/harness/` re-vendored, and template-drift detection (axis C)
+cannot run without them.
+
 Read `schema_version` and `se_harness` from `.harness/agentstack.lock` and `version` from
 the installed plugin's own `plugin.json` (the plugin manifest that ships this command).
 - No `schema_version` (project bootstrapped before stamps existed) → it is a schema-1 project;
@@ -41,10 +44,14 @@ the installed plugin's own `plugin.json` (the plugin manifest that ships this co
   confirmation run `migrate.sh` (it backs up, rolls back on failure, and exits 3 on a hand-edited
   generated block — then follow the keep-mine / take-new flow below and re-run with
   `--force-blocks` only if they choose take-new). Then continue with Step 1.
+- **Copilot, vendored files**: the plugin version is `tools/harness/plugin.json`'s. Compare it with the
+  installed plugin's `plugin.json` (find it as in `/harness-init` Step 0a). If the installed one is
+  newer, `tools/harness/` is stale — offer to re-vendor the scripts, templates, registry and agents
+  before collecting drift. Declined → continue, but axis C (template drift) is unreliable and say so.
 - `se_harness` older than the plugin version → note it in the report; Step 4 sets it to the
   plugin version after a successful sync.
 
-## Step 1 — Collect drift across four axes
+## Step 1 — Collect drift across seven axes
 
 **A. Profile drift (project changed).** Run
 `bash tools/harness/scan-evidence.sh` and compare against `profile.yaml` per
@@ -53,7 +60,7 @@ workspace/topology markers; new private-registry scopes or internal imports (org
 lint-config changes. Only *differences* matter here — don't re-litigate settled values.
 
 **B. Recommendation drift (registry or profile changed).** Re-run the Step-1 mapping from
-`/harness-bootstrap` (profile × `registry/recommendations.json`) and diff against the lockfile:
+`/harness-bootstrap` (profile × `tools/harness/registry/recommendations.json`) and diff against the lockfile:
 - newly applicable components (stack additions, registry updates) → propose
 - installed components no longer applicable (stack removals) → propose removal, never auto-remove
 - `declined` items: **stay declined** — list them in one line at the end, don't re-nag
@@ -86,16 +93,13 @@ for each: `modified` means the block was hand-edited — surface it in the repor
 to resolve in Step 3 rather than a silent overwrite; `legacy` means no baseline yet (recorded
 on the next splice).
 
-**D. Memory health.** From `.harness/memory/wiki/log.md`: if the last `lint` entry is > 30
-days old (or absent with >5 pages), recommend a wiki-lint pass. If `memory.structural_driver`
-is Graphify, check `graphify-out/graph.json`'s mtime against recent commit activity — stale
-next to a large refactor → recommend `/harness-mem-graphify`; Sourcegraph → nothing local to
-refresh; codebase-memory-mcp / CodeGraph → `index_status` or `.codegraph/` freshness vs recent commits, and point
-at `/harness-mem-codebase-memory --refresh` / `/harness-mem-codegraph --refresh` when stale; Sourcegraph → point at `/harness-mem-sourcegraph verify` (MCP tools connected?) and `coverage` (repo still on the
-instance?) — run neither yourself, and surface the `decision-review.sh` detail if `memory.sourcegraph.url` is empty or the token
-variable is missing; any other structural-memory
-server → remind that reindexing is cheap after large refactors. Check MEMORY.md length
-(> ~40 lines → memory-keeper consolidation due).
+**D. Memory health.** Read the `structural-memory` skill. From `.harness/memory/wiki/log.md`: if
+the last `lint` entry is > 30 days old (or absent with >5 pages), recommend a wiki-lint pass.
+Use the skill's **`status`** operation for `memory.structural_driver`; stale, not built, not
+connected or not on instance → recommend its **`refresh`** command; run none yourself.
+Sourcegraph: surface the `decision-review.sh` detail if `memory.sourcegraph.url` is empty or the
+token variable is missing. Any other structural-memory server → remind that reindexing is cheap
+after large refactors. Check MEMORY.md length (> ~40 lines → memory-keeper consolidation due).
 
 **E. Conventions & org policy.** Read-only checks; never rewrites a convention doc's content.
 - *Index vs files*: every `org.convention_docs` entry's `path` must exist (relative to this repo);
@@ -115,8 +119,32 @@ server → remind that reindexing is cheap after large refactors. Check MEMORY.m
   `org.guardrails` = drift (propose adding); unit-only extra lines are fine. Never ask about
   guardrails otherwise, and never infer them.
 
+**F. AI evals.** Read-only; report drift, never edit cases, rubrics, or baselines.
+- `evals.status` unset/deferred → ask once whether to configure with
+  `/harness-bootstrap --reconfigure evals`, keep deferring, or decline. A profile without an
+  `evals:` block is treated as unset. Declined remains declined; report it without re-asking.
+- If scan evidence lists an AI/LLM SDK, verify it is called. A confirmed feature missing from
+  `eval.config.json` is drift; suggest `/harness-eval new-feature`.
+- When `evals.configured` is true, run `bash tools/harness/eval-run.sh status` and
+  `bash tools/harness/eval-run.sh validate`; report invalid rubric
+  approvals, missing baselines, uncalibrated judge items, low case/polarity coverage, saturated
+  features, and last-run age over 30 days. Run `eval-run.sh harness-check` (no model calls);
+  failure is drift that must be resolved.
+- If `evalkit/` is vendored into `tools/harness/` for CI, compare it with the plugin bundle and
+  propose a refresh when different.
+
+**G. Shell lint.**
+- If the lockfile records `fallback` or `.harness/state/lint-shell.json` says `"checker": "bash -n"`,
+  run `lint-shell.sh --which`. If ShellCheck is now present, update the status to `installed`;
+  otherwise offer the confirmed installer again. A repeated failure remains `fallback`, is
+  reported as syntax-only, and does not block sync.
+- If shell scripts exist but there is no shell-lint component, offer the shell-lint row from
+  `/harness-bootstrap`.
+- If vendored `lint-shell.sh` differs from the plugin copy, propose refreshing it without
+  overwriting user edits.
+
 ## Step 2 — Present the drift report
-One table: **axis (A-E) | item | current → proposed | action**. If everything is clean, say exactly
+One table: **axis (A-G) | item | current → proposed | action**. If everything is clean, say exactly
 that in one line and stop — no ceremony, no empty tables.
 
 ## Step 3 — Apply (only confirmed items; skip entirely on --dry-run)
@@ -134,13 +162,16 @@ that in one line and stop — no ceremony, no empty tables.
    and ask keep-mine / take-new / merge. Only on take-new re-run with `--force` (the edited block
    is saved to `<target>.seaa.bak`). Never pass `--force` without asking.
 5. `.mcp.json`: merge any new server entries; never remove servers the user added by hand.
-6. Decision changes → write the `observability:` block in `profile.yaml` (`status`, `provider`, `host`,
-   `decided`; and `shared.observability` when inherited) exactly as `/harness-bootstrap`'s
-   Observability setup does, including keeping secrets out of every committed file.
+6. Decision changes → write the corresponding `observability:` or `evals:` block in `profile.yaml`
+   (and workspace-shared values only when the user confirms), keeping secrets out of committed files.
+7. Axis F eval changes → scaffold with `eval-run.sh scaffold`, validate, and run harness-check as
+   selected; never modify existing user-owned cases, rubrics, or baselines.
+8. Axis G shell lint → install only after confirmation; if installation fails, record `fallback`
+   and report syntax-only coverage.
 
 ## Step 4 — Update the lockfile
 Set `updated`; set `schema_version` (if absent: 1) and `se_harness` to the plugin version;
-refresh `template_hashes`; record convention-doc statuses seen (`conventions:` entry: date, areas, stale ones); update component statuses (`installed` / `pending-manual` / `declined` / `deferred`); append to `syncs:`
+refresh `template_hashes`; record convention-doc statuses seen (`conventions:` entry: date, areas, stale ones); update component statuses (`installed` / `pending-manual` / `declined` / `deferred` / `fallback`); append to `syncs:`
 history — `{date, drift_found: [axes], applied: [...], skipped: [...]}` — so the next sync
 (and the user) can see what happened last time.
 

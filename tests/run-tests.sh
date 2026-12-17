@@ -7,7 +7,7 @@
 #   TESTS_COUNT_FILE=<path>  (optional) write the passing-test count to <path> (for CI badge)
 
 set -u
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit
 
 PY=""
 for c in python3 python; do
@@ -32,10 +32,12 @@ d=json.load(open(sys.argv[1], encoding='utf-8'))
 for k in sys.argv[2].split('.'): d=d[k]
 assert isinstance(d,str) and d.strip(), 'empty'
 print(d)" "$1" "$2"; }
-get_field() { awk -v f="$1" '/^---$/{n++; next} n==1 && $0 ~ "^"f": " {sub("^"f": ",""); print; exit}' "$2"; }
+get_field() { awk -v f="$1" '/^---\r?$/{n++; next} n==1 && $0 ~ "^"f": " {sub("^"f": ",""); sub(/\r$/, ""); print; exit}' "$2"; }
 
 # --- manifests: valid JSON ---
-for j in .github/plugin/marketplace.json plugins/se-harness-copilot/plugin.json          plugins/se-harness-copilot/hooks.json templates/copilot-hooks.json          registry/recommendations.json; do
+for j in .github/plugin/marketplace.json plugins/se-harness-copilot/plugin.json \
+  plugins/se-harness-copilot/hooks.json plugins/se-harness-copilot/templates/copilot-hooks.json \
+  plugins/se-harness-copilot/registry/recommendations.json; do
   [ -f "$j" ] && check "valid JSON: $j" json_valid "$j"
 done
 
@@ -52,6 +54,14 @@ V_PLUGIN=$(json_field plugins/se-harness-copilot/plugin.json version 2>/dev/null
 V_MARKET=$(json_field .github/plugin/marketplace.json metadata.version 2>/dev/null)
 check "version lockstep: plugin.json == marketplace metadata.version" test "$V_PLUGIN" = "$V_MARKET"
 
+# --- installed plugin assets are the only templates and registry source ---
+check "templates and registry are only shipped inside the plugin" \
+  bash -c "test -d plugins/se-harness-copilot/templates && test -f plugins/se-harness-copilot/registry/recommendations.json && ! test -e templates && ! test -e registry"
+check "agent fragments synchronized" bash plugins/se-harness-copilot/scripts/sync-agent-fragments.sh --check
+for f in harness-eval.md harness-eval-improve.md; do
+  check "bundled eval command exists: $f" test -f "plugins/se-harness-copilot/commands/$f"
+done
+
 # --- agents: frontmatter contract ---
 for f in plugins/se-harness-copilot/agents/*.agent.md; do
   b=$(basename "$f")
@@ -67,12 +77,12 @@ for d in plugins/se-harness-copilot/skills/*/; do
 done
 
 # --- commands: description frontmatter + matching command-skill with identical body ---
-body() { awk 'BEGIN{n=0} /^---$/{n++; next} n>=2{print}' "$1" | sed '/./,$!d'; }
+body() { awk 'BEGIN{n=0} /^---\r?$/{n++; next} n>=2{sub(/\r$/, ""); print}' "$1" | sed '/./,$!d'; }
 for f in plugins/se-harness-copilot/commands/*.md; do
   c=$(basename "$f" .md)
   check "command $c: frontmatter description" test -n "$(get_field description "$f")"
   check "command $c: command-skill exists" test -f "plugins/se-harness-copilot/skills/$c/SKILL.md"
-  check "command $c: command-skill body matches command"     bash -c "diff <(awk 'BEGIN{n=0} /^---\$/{n++; next} n>=2{print}' '$f' | sed '/./,\$!d') <(awk 'BEGIN{n=0} /^---\$/{n++; next} n>=2{print}' 'plugins/se-harness-copilot/skills/$c/SKILL.md' | sed '/./,\$!d')"
+  check "command $c: command-skill body matches command"     bash -c "diff <(awk 'BEGIN{n=0} /^---\\r?\$/{n++; next} n>=2{sub(/\\r\$/, \"\"); print}' '$f' | sed '/./,\$!d') <(awk 'BEGIN{n=0} /^---\\r?\$/{n++; next} n>=2{sub(/\\r\$/, \"\"); print}' 'plugins/se-harness-copilot/skills/$c/SKILL.md' | sed '/./,\$!d')"
 done
 
 
@@ -80,6 +90,16 @@ done
 for f in plugins/se-harness-copilot/scripts/*.sh tests/run-tests.sh; do
   check "bash -n: $f" bash -n "$f"
 done
+
+# --- scan-evidence.sh: shell count and AI SDK evidence ---
+SE_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+SE_OUT="$SE_FIX.out"
+printf '{"dependencies":{"openai":"1.0.0"}}\n' > "$SE_FIX/package.json"
+printf '#!/usr/bin/env bash\n' > "$SE_FIX/one.sh"
+bash plugins/se-harness-copilot/scripts/scan-evidence.sh "$SE_FIX" > "$SE_OUT" 2>&1
+check "scan-evidence reports shell script count" grep -q "SHELL SCRIPTS count: 1" "$SE_OUT"
+check "scan-evidence reports AI SDK dependency" grep -q '"openai"' "$SE_OUT"
+rm -rf "$SE_FIX" "$SE_OUT"
 
 # --- wiki-lint.sh: functional checks on fixture wikis ---
 WL_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
@@ -297,6 +317,8 @@ rm -rf "$WC_FIX" "$WC_OUT"
 
 # --- gate-check.sh: HITL gate + phase 5's workspace-plan.md row check ---
 GC_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/se-harness-copilot/scripts/gate-check.sh"
+APPROVE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/se-harness-copilot/scripts/approve-requirement.sh"
+APPROVAL_GUARD_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/se-harness-copilot/scripts/approval-guard.sh"
 GC_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
 gc_payload() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1"; }
 
@@ -322,7 +344,15 @@ check "gate-check: REQ exists but draft — blocked" test $? -eq 2
 sed -i 's/status: draft/status: approved/' "$GC_FIX/.harness/requirements/REQ-001.md" 2>/dev/null \
   || sed -i '' 's/status: draft/status: approved/' "$GC_FIX/.harness/requirements/REQ-001.md"
 (cd "$GC_FIX" && gc_payload "git push origin main" | bash "$GC_SCRIPT") >/dev/null 2>&1
-check "gate-check: REQ approved, no workspace-plan.md — allowed (unchanged behavior)" test $? -eq 0
+check "gate-check: approved status without a human record — blocked" test $? -eq 2
+(cd "$GC_FIX" && bash "$APPROVE_SCRIPT" REQ-001 --yes --by test) >/dev/null 2>&1
+check "approve-requirement: human approval record created" test -f "$GC_FIX/.harness/approvals/REQ-001.approval"
+(cd "$GC_FIX" && gc_payload "git push origin main" | bash "$GC_SCRIPT") >/dev/null 2>&1
+check "gate-check: valid human approval record, no workspace-plan.md — allowed" test $? -eq 0
+
+(cd "$GC_FIX" && gc_payload "bash tools/harness/approve-requirement.sh REQ-001" | \
+  bash "$APPROVAL_GUARD_SCRIPT") >/dev/null 2>&1
+check "approval-guard: agent cannot invoke requirement approval" test $? -eq 2
 
 mkdir -p "$GC_FIX/.harness/requirements/REQ-001"
 cat > "$GC_FIX/.harness/requirements/REQ-001/workspace-plan.md" <<'EOF'
@@ -368,6 +398,8 @@ id: REQ-002
 status: approved
 ---
 EOF
+(cd "$GC_FIX" && bash "$APPROVE_SCRIPT" REQ-002 --yes --by test) >/dev/null 2>&1
+check "approve-requirement: second human approval record created" test -f "$GC_FIX/.harness/approvals/REQ-002.approval"
 cat > "$GC_FIX/.harness/requirements/REQ-002/workspace-plan.md" <<'EOF'
 ---
 req: REQ-002
@@ -398,6 +430,23 @@ EOF
 (cd "$GC_FIX" && gc_payload "git push" | bash "$GC_SCRIPT") >/dev/null 2>&1
 check "gate-check: missing integration: field defaults to blocked, not an implicit pass" test $? -eq 2
 rm -rf "$GC_FIX" "$GC_OUT"
+
+# --- run-state.sh: durable goal runs can resume and close ---
+RS_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/se-harness-copilot/scripts/run-state.sh"
+RS_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$RS_FIX/.harness"
+RS_ID=$(cd "$RS_FIX" && bash "$RS_SCRIPT" start "test resumable run")
+check "run-state: start returns a RUN id" grep -q '^RUN-' <<< "$RS_ID"
+(cd "$RS_FIX" && bash "$RS_SCRIPT" phase preflight started)
+(cd "$RS_FIX" && bash "$RS_SCRIPT" bind REQ-101)
+(cd "$RS_FIX" && bash "$RS_SCRIPT" phase preflight "done")
+RS_OUT=$(cd "$RS_FIX" && bash "$RS_SCRIPT" resume 2>&1)
+check "run-state: resume reports the active run" grep -qF "$RS_ID" <<< "$RS_OUT"
+check "run-state: resume names the next phase" grep -qF "next:  grill" <<< "$RS_OUT"
+(cd "$RS_FIX" && bash "$RS_SCRIPT" close "done")
+(cd "$RS_FIX" && bash "$RS_SCRIPT" resume >/dev/null 2>&1)
+check "run-state: closed run is no longer resumable" test $? -eq 1
+rm -rf "$RS_FIX"
 
 # --- workspace-scan-evidence.sh: §10, full workspace-root scan collector ---
 WSE_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/plugins/se-harness-copilot/scripts/workspace-scan-evidence.sh"
@@ -457,6 +506,262 @@ EMPTY_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
 bash "$WSE_SCRIPT" "$EMPTY_FIX" >/dev/null 2>&1
 check "workspace-scan-evidence: no manifest at all exits 1" test $? -eq 1
 rm -rf "$EMPTY_FIX" "$WSE_FIX" "$WSE_OUT"
+
+# --- v1.5 Copilot approval, memory, eval, and script regressions ---
+PORT_SCRIPTS="$(pwd)/plugins/se-harness-copilot/scripts"
+
+IC_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$IC_FIX/.harness/requirements" "$IC_FIX/.harness/memory"
+cat > "$IC_FIX/.harness/requirements/REQ-001.md" <<'EOF'
+---
+id: REQ-001
+status: in-progress
+---
+body marker active
+status: done
+EOF
+touch -t 202001010000 "$IC_FIX/.harness/requirements/REQ-001.md"
+cat > "$IC_FIX/.harness/requirements/REQ-002.md" <<'EOF'
+---
+id: REQ-002
+status: epic
+---
+body marker epic
+EOF
+IC_OUT=$(cd "$IC_FIX" && bash "$PORT_SCRIPTS/inject-context.sh")
+check "inject-context reads status from frontmatter, not the REQ body" \
+  bash -c "printf '%s' '$IC_OUT' | grep -q 'body marker active' && ! printf '%s' '$IC_OUT' | grep -q 'body marker epic'"
+rm -rf "$IC_FIX"
+
+MIG_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$MIG_FIX/.harness"
+printf '{"version":"1.0"}\n' > "$MIG_FIX/.harness/agentstack.lock"
+bash "$PORT_SCRIPTS/migrate.sh" "$MIG_FIX" > "$MIG_FIX/out" 2>&1
+check "migrate records a baseline schema without a migration chain" \
+  "$PY" -c "import json,sys; assert json.load(open(sys.argv[1]))['schema_version'] == 1" "$MIG_FIX/.harness/agentstack.lock"
+check "migrate does not use GNU-only sed 0,/ address" \
+  bash -c "! grep -Fq '0,/{/' plugins/se-harness-copilot/scripts/migrate.sh"
+rm -rf "$MIG_FIX"
+
+EXP_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$EXP_FIX/.github/agents"
+printf 'stale\n' > "$EXP_FIX/.github/agents/architect.md"
+bash "$PORT_SCRIPTS/export-agents.sh" copilot "$EXP_FIX" >/dev/null 2>&1
+check "export-agents regenerates named agent profiles" \
+  bash -c "test -s '$EXP_FIX/.github/agents/architect.md' && ! grep -q '^stale$' '$EXP_FIX/.github/agents/architect.md'"
+check "export-agents strips the .agent source suffix when cleaning exports" \
+  grep -Fq '${b%.agent}' plugins/se-harness-copilot/scripts/export-agents.sh
+rm -rf "$EXP_FIX"
+
+check "new-project profile defaults gate scope to strict" \
+  grep -qE '^[[:space:]]+scope: strict' plugins/se-harness-copilot/templates/profile.yaml
+check "goal uses structural-memory status, impact, and refresh operations" \
+  bash -c "grep -Fq 'status' plugins/se-harness-copilot/commands/harness-goal.md && grep -Fq 'impact' plugins/se-harness-copilot/commands/harness-goal.md && grep -Fq 'refresh' plugins/se-harness-copilot/commands/harness-goal.md && ! grep -q '/harness-mem-graphify' plugins/se-harness-copilot/commands/harness-goal.md"
+check "goal directs AI features to REQ-tagged eval cases" \
+  bash -c "grep -q 'AI features' plugins/se-harness-copilot/commands/harness-goal.md && grep -q 'harness-eval add-case' plugins/se-harness-copilot/commands/harness-goal.md && grep -q 'should_not' plugins/se-harness-copilot/commands/harness-goal.md"
+check "architect receives structural-memory operations from the supervisor" \
+  bash -c "grep -q 'Do not assume skill access' plugins/se-harness-copilot/agents/architect.agent.md && grep -q 'the relevant' plugins/se-harness-copilot/commands/harness-goal.md && grep -q 'delegation message' plugins/se-harness-copilot/commands/harness-goal.md"
+check "bootstrap report includes fallback and rubric approval next steps" \
+  bash -c "grep -q 'pending-manual / fallback / declined' plugins/se-harness-copilot/commands/harness-bootstrap.md && grep -q 'approve-eval-change.sh rubric' plugins/se-harness-copilot/commands/harness-bootstrap.md"
+check "init reports AI eval setup and Copilot version stamp location" \
+  bash -c "grep -q 'AI evals' plugins/se-harness-copilot/commands/harness-init.md && grep -q 'tools/harness/plugin.json' plugins/se-harness-copilot/commands/harness-init.md"
+check "sync detects missing and stale vendored plugin assets" \
+  bash -c "grep -q 'templates/profile.yaml' plugins/se-harness-copilot/commands/harness-sync.md && grep -q 'tools/harness/plugin.json' plugins/se-harness-copilot/commands/harness-sync.md && grep -q 'status' plugins/se-harness-copilot/commands/harness-sync.md"
+check "scan uses structural-memory operations without per-driver instructions" \
+  bash -c "grep -q 'status' plugins/se-harness-copilot/commands/harness-scan.md && grep -q 'query' plugins/se-harness-copilot/commands/harness-scan.md && grep -q 'refresh' plugins/se-harness-copilot/commands/harness-scan.md && ! grep -q 'graphify-out/graph.json' plugins/se-harness-copilot/commands/harness-scan.md"
+check "bootstrap skill description includes evals and shell lint" \
+  bash -c "grep -q 'AI evals, and shell lint' plugins/se-harness-copilot/skills/harness-bootstrap/SKILL.md && grep -q 'methodology, evals' plugins/se-harness-copilot/skills/harness-bootstrap/SKILL.md"
+
+GATE_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$GATE_FIX/.harness/requirements"
+cp plugins/se-harness-copilot/templates/profile.yaml "$GATE_FIX/.harness/profile.yaml"
+(
+  cd "$GATE_FIX" && git init -q -b main && git config user.name Tester && git config user.email t@example.com
+  cat > .harness/requirements/REQ-001.md <<'EOF'
+---
+id: REQ-001
+status: approved
+---
+## Refined requirement
+Test gate scope.
+
+## Acceptance criteria
+- [ ] scoped approval
+
+## Out of scope
+- none
+EOF
+  git add -A && git commit -qm "seed"
+  bash "$PORT_SCRIPTS/approve-requirement.sh" REQ-001 --yes --by test >/dev/null
+)
+GATE_PAYLOAD='{"tool_name":"Bash","tool_input":{"command":"git push origin main"}}'
+(
+  cd "$GATE_FIX" && git checkout -qb feat/REQ-001-scoped
+  printf '%s' "$GATE_PAYLOAD" | bash "$PORT_SCRIPTS/gate-check.sh" >/dev/null 2>&1
+)
+GATE_CODE=$?
+check "gate scope: matching REQ branch is unlocked by its approval" test "$GATE_CODE" -eq 0
+(
+  cd "$GATE_FIX" && git checkout -qb feat/REQ-002-other main
+  printf '%s' "$GATE_PAYLOAD" | bash "$PORT_SCRIPTS/gate-check.sh" >/dev/null 2>&1
+)
+GATE_CODE=$?
+check "gate scope: another REQ branch is not unlocked by REQ-001 approval" test "$GATE_CODE" -eq 2
+(
+  cd "$GATE_FIX" && git checkout -q main && printf 'project: {}\n' > .harness/profile.yaml
+  printf '%s' "$GATE_PAYLOAD" | bash "$PORT_SCRIPTS/gate-check.sh" >/dev/null 2>&1
+)
+GATE_CODE=$?
+check "gate scope: absent scope preserves legacy lenient behavior" test "$GATE_CODE" -eq 0
+(
+  cd "$GATE_FIX" || exit
+  sed -i.bak 's/scoped approval/scoped approval changed/' .harness/requirements/REQ-001.md 2>/dev/null \
+    || sed -i '' 's/scoped approval/scoped approval changed/' .harness/requirements/REQ-001.md
+  rm -f .harness/requirements/REQ-001.md.bak
+  bash "$PORT_SCRIPTS/approve-requirement.sh" status REQ-001
+) > "$GATE_FIX/status" 2>&1
+check "approve-requirement reports stale approval after criteria change" \
+  grep -q 'REQ-001.*stale' "$GATE_FIX/status"
+rm -rf "$GATE_FIX"
+
+HI_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$HI_FIX/.harness"
+HI_OUT=$(printf '%s' '{"toolName":"bash","toolArgs":"{\"command\":\"git push origin main\"}"}' | \
+  bash -c ". '$PORT_SCRIPTS/hook-input.sh'; hook_read_input; hook_parse V=command; printf '%s' \"\$V\"")
+check "hook-input parses Copilot CLI toolArgs" test "$HI_OUT" = "git push origin main"
+HI_CODE=0
+(
+  cd "$HI_FIX"
+  printf '%s' '{"tool_name":"Bash","tool_input":{"command":"bash tools/harness/approve-requirement.sh REQ-001 --yes"}}' | \
+    bash "$PORT_SCRIPTS/approval-guard.sh" >/dev/null 2>&1
+) || HI_CODE=$?
+check "approval-guard blocks agent-run requirement approval" test "$HI_CODE" -eq 2
+check "irreversible command classifier blocks push but allows status" \
+  bash -c ". '$PORT_SCRIPTS/irreversible-cmd.sh'; is_irreversible 'git push origin main' && ! is_irreversible 'git status'"
+rm -rf "$HI_FIX"
+
+LS_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$LS_FIX/bin" "$LS_FIX/project/.harness"
+printf '#!/usr/bin/env bash\necho ok\n' > "$LS_FIX/project/good.sh"
+env PATH="$LS_FIX/bin:/usr/bin:/bin" LINT_SHELL_SHELLCHECK= bash "$PORT_SCRIPTS/lint-shell.sh" \
+  --root "$LS_FIX/project" > "$LS_FIX/out" 2>&1
+LS_CODE=$?
+check "lint-shell uses a recorded bash -n fallback when ShellCheck is unavailable" \
+  bash -c "test '$LS_CODE' -eq 0 && grep -q 'syntax-only check' '$LS_FIX/out' && grep -q 'bash -n' '$LS_FIX/project/.harness/state/lint-shell.json'"
+printf '#!/usr/bin/env bash\nif then\n' > "$LS_FIX/project/bad.sh"
+env PATH="$LS_FIX/bin:/usr/bin:/bin" LINT_SHELL_SHELLCHECK= bash "$PORT_SCRIPTS/lint-shell.sh" \
+  --root "$LS_FIX/project" > "$LS_FIX/out" 2>&1
+LS_CODE=$?
+check "lint-shell fallback still catches syntax errors" test "$LS_CODE" -eq 1
+check "eval layer-1 CI job is wired and gates the badge" \
+  bash -c "grep -q 'evals-layer1:' .github/workflows/ci.yml && grep -q 'evals-layer1' .github/workflows/ci.yml"
+rm -rf "$LS_FIX"
+
+ICHECK_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$ICHECK_FIX/bin"
+printf '#!/bin/sh\necho Darwin\n' > "$ICHECK_FIX/bin/uname"
+printf '#!/bin/sh\nexit 0\n' > "$ICHECK_FIX/bin/brew"
+chmod +x "$ICHECK_FIX/bin/uname" "$ICHECK_FIX/bin/brew"
+env PATH="$ICHECK_FIX/bin:/usr/bin:/bin" LINT_SHELL_SHELLCHECK= \
+  bash "$PORT_SCRIPTS/install-shellcheck.sh" --dry-run > "$ICHECK_FIX/out" 2>&1
+ICHECK_CODE=$?
+check "install-shellcheck dry-run never installs and explains syntax-only fallback" \
+  bash -c "test '$ICHECK_CODE' -eq 4 && grep -q 'would run: brew install shellcheck' '$ICHECK_FIX/out' && grep -q 'syntax-only check' '$ICHECK_FIX/out'"
+rm -rf "$ICHECK_FIX"
+
+RB_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+printf 'generated one\n' > "$RB_FIX/one"
+printf 'generated two\n' > "$RB_FIX/two"
+bash "$PORT_SCRIPTS/render-block.sh" "$RB_FIX/target.md" "$RB_FIX/one" >/dev/null
+RB_STATUS=$(bash "$PORT_SCRIPTS/render-block.sh" --check "$RB_FIX/target.md")
+check "render-block marks a fresh generated block clean" test "$RB_STATUS" = clean
+sed 's/generated one/hand edit/' "$RB_FIX/target.md" > "$RB_FIX/edited"
+mv "$RB_FIX/edited" "$RB_FIX/target.md"
+bash "$PORT_SCRIPTS/render-block.sh" "$RB_FIX/target.md" "$RB_FIX/two" >/dev/null 2>&1
+RB_CODE=$?
+check "render-block refuses to overwrite a hand-edited block" test "$RB_CODE" -eq 3
+check "render-block preserves edits and writes a proposed block" \
+  bash -c "grep -q 'hand edit' '$RB_FIX/target.md' && grep -q 'generated two' '$RB_FIX/target.md.seaa.proposed'"
+rm -rf "$RB_FIX"
+
+DR_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$DR_FIX/.harness"
+cat > "$DR_FIX/.harness/profile.yaml" <<'EOF'
+observability:
+  status: configured
+  provider: langfuse
+  host: https://trace.example.test
+  decided: 2026-01-02
+methodology: openspec
+EOF
+printf 'LANGFUSE_PUBLIC_KEY=public-sentinel\nLANGFUSE_SECRET_KEY=secret-sentinel\n' > "$DR_FIX/.env.harness"
+(cd "$DR_FIX" && bash "$PORT_SCRIPTS/decision-review.sh") > "$DR_FIX/out" 2>&1
+check "decision-review reports configured choices without printing secrets" \
+  bash -c "grep -q 'observability[[:space:]]configured[[:space:]]langfuse @ https://trace.example.test' '$DR_FIX/out' && grep -q 'methodology[[:space:]]configured[[:space:]]openspec' '$DR_FIX/out' && ! grep -q 'sentinel' '$DR_FIX/out'"
+rm -rf "$DR_FIX"
+
+DX_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$DX_FIX/docs"
+printf 'readable note\n' > "$DX_FIX/docs/note.md"
+printf 'image bytes\n' > "$DX_FIX/docs/photo.png"
+printf 'opaque\n' > "$DX_FIX/docs/archive.unknownext"
+printf 'junk\n' > "$DX_FIX/docs/~\$temporary.tmp"
+bash "$PORT_SCRIPTS/doc-extract.sh" --inventory "$DX_FIX/docs" "$DX_FIX/missing" > "$DX_FIX/inventory"
+check "doc-extract inventories supported, image, unsupported, junk, and missing paths" \
+  bash -c "grep -q 'FORMAT[[:space:]]md[[:space:]]1.*ready' '$DX_FIX/inventory' && grep -q 'FORMAT[[:space:]]png[[:space:]]1.*flagged-ocr' '$DX_FIX/inventory' && grep -q 'FORMAT[[:space:]]unknownext[[:space:]]1.*unsupported' '$DX_FIX/inventory' && grep -q 'JUNK[[:space:]]1' '$DX_FIX/inventory' && grep -q 'MISSING_PATH' '$DX_FIX/inventory'"
+bash "$PORT_SCRIPTS/doc-extract.sh" --extract "$DX_FIX/docs/photo.png" > "$DX_FIX/out" 2>&1
+DX_CODE=$?
+check "doc-extract refuses OCR-flagged images" test "$DX_CODE" -eq 7
+rm -rf "$DX_FIX"
+
+OT_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+(
+  cd "$OT_FIX" || exit
+  env LANGFUSE_PUBLIC_KEY= LANGFUSE_SECRET_KEY= bash "$PORT_SCRIPTS/langfuse-otel-env.sh" > out 2>err
+)
+OT_CODE=$?
+check "OTel helper fails closed with no exports when credentials are missing" \
+  bash -c "test '$OT_CODE' -eq 1 && test ! -s '$OT_FIX/out' && grep -q 'missing.*LANGFUSE_PUBLIC_KEY.*LANGFUSE_SECRET_KEY' '$OT_FIX/err'"
+(
+  cd "$OT_FIX" || exit
+  env LANGFUSE_PUBLIC_KEY=public LANGFUSE_SECRET_KEY=secret \
+    bash "$PORT_SCRIPTS/langfuse-otel-env.sh" --host https://trace.example.test/ --capture-content > exports 2>err
+)
+check "OTel helper exports the configured endpoint and opt-in content capture" \
+  bash -c "grep -q 'https://trace.example.test/api/public/otel' '$OT_FIX/exports' && grep -q 'OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true' '$OT_FIX/exports'"
+rm -rf "$OT_FIX"
+
+MEM_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$MEM_FIX/.harness/memory"
+printf 'tracked memory dir\n' > "$MEM_FIX/.harness/memory/README.md"
+(
+  cd "$MEM_FIX" || exit
+  git init -q -b main && git config user.name Tester && git config user.email t@example.com
+  git add -A && git commit -qm seed
+  printf '%s' '{"tool_name":"Bash","tool_input":{"command":"echo '\"'\"'git commit'\"'\"'"}}' | \
+    bash "$PORT_SCRIPTS/memory-log-commit.sh"
+)
+check "memlog ignores text that only mentions git commit" \
+  bash -c "test ! -d '$MEM_FIX/.harness/memory/daily'"
+(
+  cd "$MEM_FIX" || exit
+  printf 'committed change\n' > committed.txt && git add committed.txt && git commit -qm 'actual commit subject'
+  printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git commit -m pretend"}}' | \
+    bash "$PORT_SCRIPTS/memory-log-commit.sh"
+)
+check "memlog records the actual fresh commit subject" \
+  bash -c "grep -R -q 'actual commit subject' '$MEM_FIX/.harness/memory/daily'"
+rm -rf "$MEM_FIX"
+
+check "registry advertises shell lint and project AI evals" \
+  "$PY" -c "import json; d=json.load(open('plugins/se-harness-copilot/registry/recommendations.json')); assert d['lint']['shell']['tool']=='shellcheck'; assert d['lint']['shell']['install_script']=='scripts/install-shellcheck.sh'; assert 'eval-run.sh' in d['evals']['note']"
+
+check "evalkit and project-eval datasets are parsed by the layer-1 runner" \
+  "$PY" -c "import json,pathlib; p=pathlib.Path('evals/datasets'); assert len([json.loads(x) for x in (p/'l1_evalkit.jsonl').read_text().splitlines() if x and not x.startswith('#')]) == 10; assert len([json.loads(x) for x in (p/'l1_project_evals.jsonl').read_text().splitlines() if x and not x.startswith('#')]) == 28"
+check "evalkit rubrics and self-tests are present" \
+  bash -c "test -s evals/lib/evalkit_tests.py && test -s evals/rubrics/architect.v1.json && test -s evals/rubrics/reviewer.v1.json && test -s evals/rubrics/story_writer.v1.json"
+check "agent prompt files contain LF only" \
+  "$PY" -c "from pathlib import Path; fs=Path('plugins/se-harness-copilot/agents').glob('*.md'); assert all(b'\\r' not in p.read_bytes() for p in fs)"
 
 # --- privacy invariant: plugins make no network calls (see PRIVACY.md) ---
 check "no network calls in plugin scripts" \

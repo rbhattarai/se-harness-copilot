@@ -1,3 +1,9 @@
 # Shell scripts must always check out with LF endings — CRLF breaks bash
 # (seen: `bash -n` failing on a script after a Windows edit).
 *.sh text eol=lf
+
+# Keep agent prompts and generated fixtures stable across Windows, macOS and Linux.
+*.md text eol=lf
+*.tsv text eol=lf
+tests/fixtures/** text eol=lf
+evals/** text eol=lf

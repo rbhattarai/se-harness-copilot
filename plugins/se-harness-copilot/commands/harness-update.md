@@ -92,6 +92,21 @@ Run `bash tools/harness/migrate.sh --dry-run`.
    (their edit is saved to `<file>.seaa.bak`). Exit 1 → rolled back; show the error and the
    backup path; do not retry blindly.
 
+## Step 4b — Refresh the Copilot project bundle
+After restarting into the updated plugin, compare `tools/harness/plugin.json` with the running
+plugin's `plugin.json`. If the vendored version is older, the project's `tools/harness/` bundle
+is stale even though the plugin itself updated.
+
+1. Resolve the installed plugin directory (same cache lookup as `/harness-init` Step 0a) and
+   show the old/new versions and changed file list.
+2. Ask before refreshing. On confirmation, update the flattened scripts in `tools/harness/`
+   from `PLUGIN_DIR/scripts/`, and refresh `templates/`, `registry/`, `agents/`, and
+   `plugin.json` from that same plugin bundle. Preserve `.harness/` data and project files.
+3. For any differing destination file, show its diff first and ask before replacing it; never
+   silently overwrite local edits. Copy only files belonging to this Copilot plugin bundle.
+4. Run `bash tools/harness/sync-agent-fragments.sh --check` to verify the refreshed agents.
+   If no `tools/harness/` bundle exists, run `/harness-init` Step 0a instead. Continue to Step 5.
+
 ## Step 5 — Refresh generated content
 Run `/harness-sync` (its Step 0b re-checks the stamps; it sets `se_harness` to the running
 version after a clean sync). At a **workspace root**, ask once which bootstrapped units to
