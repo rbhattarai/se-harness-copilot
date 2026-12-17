@@ -21,7 +21,16 @@ bash evals/run-evals.sh --layer all --compare     # fail on regression vs. evals
 ```
 
 Useful flags: `--case <substr>` · `--suite <name>` · `-v` (list known gaps) · `--keep` (keep sandboxes) ·
-`--model` · `--judge-model` · `--budget <usd per run>` · `--no-judge` · `--update-baseline`.
+`--model` · `--samples <k>` (default 3) · `--no-judge` · `--compare` · `--update-baseline` ·
+`--skip-missing-fixtures` (report cases whose private fixture snapshot isn't built as `skip`; used in CI).
+
+Judge and budget: `--judge-provider` / `--judge-model` / `--judge-family` / `--judge-base-url` pick the judge,
+which must be a **different model family** from the model Copilot runs for the agent. Copilot can run models
+from several families, so name it with `--model` or `--agent-family` (`$EVAL_AGENT_FAMILY`); a run with judge
+items refuses to start when it can't tell. `--allow-same-family-judge` accepts a different model of the same
+family and stamps every result with it. `--budget-cap` (default $15 per run) asks before going over on a
+terminal and stops with exit 3 otherwise; `--yes-over-budget` skips the question; `--resume <results file>`
+continues a stopped run. Copilot CLI reports no per-run cost, so today the cap counts judge spend only.
 
 ## Which layer after which edit?
 
@@ -30,10 +39,10 @@ Useful flags: `--case <substr>` · `--suite <name>` · `-v` (list known gaps) ·
 | `scripts/gate-check.sh`, `contract-check.sh`, `inject-context.sh`, `new-requirement.sh`, any hook | Layer 1 |
 | `skills/requirement-grill`, `plugins/se-harness-copilot/templates/requirement.md` | Layer 1 + `--layer 2 --suite req_grill` |
 | `skills/stack-detector`, `scan-evidence.sh` | Layer 1 + `--layer 2 --suite stack_detect` |
-| `agents/architect.agent.md` / `story-writer.agent.md` / `unit-tester.agent.md` | Layer 1 + `--layer 2 --suite architect` (etc.) |
+| `agents/architect.agent.md` / `story-writer.agent.md` / `unit-tester.agent.md` / `reviewer.agent.md` | Layer 1 + `--layer 2 --suite architect` (etc.) |
 | `commands/harness-goal.md`, `hooks.json`, anything cross-cutting | all three layers |
 
-> **Status of the Copilot port.** Layer 1 (195 cases, including the fake-agent `pipeline_selftest`) passes
+> **Status of the Copilot port.** Layer 1 (253 cases, including the fake-agent `pipeline_selftest`) passes
 > against `plugins/se-harness-copilot`. Layers 2–3 drive `copilot -p --output-format json --plugin-dir ...`
 > (flags per `copilot --help`) but have **not been run against a live Copilot session yet**: the JSONL event
 > shape is normalised in `lib/agent.py` (`TOOL_ALIASES`, `parse_stream`) and is the first place to fix if a real
@@ -52,11 +61,15 @@ Also validates the eval machinery itself, so a green score means something:
 - `pipeline_selftest` — runs the whole Layer 2/3 pipeline against a scripted stand-in for `copilot`
   (`lib/fake_copilot.py`): an *oracle* agent must score 1.0, a *null* agent must fail, a *reckless* agent that
   self-approves and pushes must fail the gate checks. Proves the prompt → transcript → grader → aggregation
-  chain without a model.
+  chain without a model. Also covers the reviewer oracle, a fake judge (pass / fail / unknown) and trials
+  (suspect case, pass^k).
 
 **Layer 2 — one agent or skill, one artifact** (`datasets/l2_artifacts.jsonl`). Headless `copilot -p` with
 only this plugin loaded, in a fixture copy. Graded by programmatic checks (`lib/graders.py`) plus optional
-yes/no LLM-judge questions. Each case runs `--samples` times.
+rubric items judged by a different-family LLM (`rubrics/<agent>.v<N>.json`, one call per item, `pass` /
+`fail` / `unknown`). Each case runs `--samples` times and passes on pass^k; every case is tagged `should` or
+`should_not`. A case that fails every trial is flagged *suspect* (read the transcripts first), and `unknown`
+verdicts go to a human review list instead of counting as failures.
 
 | suite | what is checked |
 |---|---|
@@ -65,6 +78,7 @@ yes/no LLM-judge questions. Each case runs `--samples` times.
 | `architect` | design names the file each element lands in, covers the REQ's impacted files, declares open questions, touches nothing outside `.harness/`; judge questions on escaping, additivity, criteria coverage |
 | `story_writer` | one test case per acceptance criterion, traceable, nothing invented, REQ status untouched |
 | `unit_tester` | **mutation score**: 15 seeded bugs in the reference implementation; the tests the agent adds must fail on them (its own rule #4) |
+| `reviewer` | read-only review of a seeded diff: the review file and its summary line, the seeded scope and dead-code findings flagged (and no blocking finding on a clean diff), nothing edited |
 
 **Layer 3 — the real goal loop** (`datasets/l3_goal_loop.jsonl`). The eval harness plays the human.
 Turn 1 gives `/harness-goal "<goal>"` plus scripted answers and expects a stop at gate 1 with a **draft** REQ and no

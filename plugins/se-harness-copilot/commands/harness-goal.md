@@ -189,12 +189,12 @@ the REQ and any workspace plan, ask them to run `bash tools/harness/approve-requ
 REQ-NNN` in their own terminal. Never invoke this command as the agent and never edit the
 approval record. The command records approval plus a fingerprint of the approved content;
 edits to that content require re-approval. Assumptions you made go under "resolved by agent
-default" so the gate shows them. For OpenSpec, this approval **is** the review OpenSpec's own
+default" so the gate shows them. Bind the run to the REQ now, before approval:
+`bash tools/harness/run-state.sh bind REQ-NNN`. For OpenSpec, this approval **is** the review OpenSpec's own
 docs say should happen before `/opsx:apply` — step 5 below deliberately never runs
 `/opsx:apply` itself (se-harness's own worktree-isolated, gate-enforced implementer agents do
 the actual coding, same as any other methodology, reading `tasks.md` as their task source), so
 there's no second OpenSpec-side approval to collect; don't ask twice for one decision.
-After Gate 1, bind the run with `bash tools/harness/run-state.sh bind REQ-NNN`.
 `gate-check.sh` scopes each push/PR/deploy to the REQ in the branch name (or commit message when
 the branch names none); an approval for another REQ never unlocks this work. It blocks
 push/PR/deploy while nothing is approved, and — once a workspace plan

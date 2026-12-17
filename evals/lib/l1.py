@@ -16,7 +16,7 @@ from pathlib import Path
 
 import graders
 from common import (EVALS_DIR, GOLDEN_DIR, PLUGIN_DIR, SCRIPTS_DIR, Check, CaseResult, Sandbox,
-                    apply_appends, apply_files, build_fixture, bash, finalize, git, posix, run)
+                    FixtureUnavailable, apply_appends, apply_files, build_fixture, bash, finalize, git, posix, run)
 
 REQ_TMPL = "---\nid: {id}\nstatus: {status}{comment}\ngoal: \"test\"\n---\n\n# {id}\n{body}\n"
 
@@ -45,9 +45,11 @@ def write_reqs(root: Path, reqs: list[dict] | None) -> None:
                 lines.append(f"- component: {comp} | status: {st} | owner: x | outcome: y "
                              f"| depends_on: - | evidence: -")
             (pd / "workspace-plan.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-        # Existing gate cases with approved status represent a human-approved REQ unless they
-        # explicitly ask to test status-only bypass behavior.
-        has_approval = r.get("approval_record", r["status"] in ("approved", "in-progress"))
+        # An approved/in-progress REQ in the shorthand means a HUMAN approved it: seed the record the
+        # harness requires (.harness/approvals/REQ-NNN.approval via approve-requirement.sh).
+        # `"record": false` (upstream's key; `approval_record` is also accepted) keeps only the
+        # frontmatter line - what an agent could write by itself.
+        has_approval = r.get("record", r.get("approval_record", r["status"] in ("approved", "in-progress")))
         if has_approval:
             p = run([bash(), posix(SCRIPTS_DIR / "approve-requirement.sh"),
                      r["id"], "--yes", "--by", "eval"], cwd=root)
@@ -309,17 +311,30 @@ def run_pipeline_selftest(case: dict) -> CaseResult:
     if target is None:
         res.checks.append(Check("target_exists", False, case["target"]))
         return finalize(res)
+    # The layer 2/3 runners swallow exceptions into a failed sample, so a missing fixture has to be
+    # caught here or --skip-missing-fixtures would report it as a pipeline failure.
+    snap = str(target.get("fixture", "demo-loan-app+harness")).partition("+")[0]
+    from common import cache_path
+    if os.environ.get("EVAL_SKIP_MISSING_FIXTURES") == "1" and snap != "empty" and not cache_path(snap).is_dir():
+        res.status, res.note = "skip", f"fixture snapshot '{snap}' not built (source repo unavailable here)"
+        return res
     if target["kind"] in ("unit_tester",) or target.get("scenario") == "happy":
         import reference as ref
         if not ref.node_available():
             res.status, res.note = "skip", "node or a local node_modules checkout not found"
             return res
     fake = str(Path(__file__).resolve().parent / "fake_copilot.py")
-    old = {k: os.environ.get(k) for k in ("EVAL_COPILOT_BIN", "EVAL_FAKE_MODE")}
+    old = {k: os.environ.get(k) for k in ("EVAL_COPILOT_BIN", "EVAL_FAKE_MODE", "EVAL_FAKE_JUDGE")}
     os.environ["EVAL_COPILOT_BIN"] = json.dumps([sys.executable, "-I", fake])
     os.environ["EVAL_FAKE_MODE"] = case["mode"]
-    args = SimpleNamespace(samples=1, dry_run=False, keep=False, model=None, judge_model=None,
-                           budget=1.0, no_judge=True)
+    judge_cfg = None
+    if case.get("fake_judge"):                 # exercise the judge path with scripted verdicts
+        from evalkit.judge import JudgeConfig
+        os.environ["EVAL_FAKE_JUDGE"] = json.dumps(case["fake_judge"])
+        judge_cfg = JudgeConfig(provider="fake", model="fake-judge", family="test")
+    args = SimpleNamespace(samples=case.get("samples", 1), dry_run=False, keep=False, model=None,
+                           judge_model=None, budget=1.0, no_judge=judge_cfg is None, judge_cfg=judge_cfg,
+                           budget_tracker=None, done_ids=set())
     try:
         out = l23.RUNNERS[target["kind"]](target, args)
     finally:
@@ -336,6 +351,15 @@ def run_pipeline_selftest(case: dict) -> CaseResult:
         names = {c.name for c in out.failed_checks}
         res.checks.append(Check("the right checks fired", set(case["expect_failed"]) <= names,
                                 f"expected {case['expect_failed']} among {sorted(names)[:8]}"))
+    if "expect_review" in case:
+        res.checks.append(Check("judge 'unknown' verdicts reach the review queue",
+                                bool(out.review) == case["expect_review"], f"review={out.review[:2]}"))
+    if "expect_suspect" in case:
+        res.checks.append(Check("all-trials-failed case is flagged suspect", out.suspect == case["expect_suspect"],
+                                f"suspect={out.suspect} k={out.k} passes={out.passes}"))
+    if "expect_pass_hat_k" in case:
+        res.checks.append(Check("pass^k reported", out.pass_hat_k == case["expect_pass_hat_k"],
+                                f"pass^k={out.pass_hat_k} pass@k={out.pass_at_k}"))
     if case["mode"] == "oracle" and want == "pass":
         res.checks.append(Check("oracle scores 1.0", (out.score or 0) >= 0.999, f"score={out.score} soft={out.note}"))
     return finalize(res)
@@ -458,6 +482,9 @@ def run_case(case: dict) -> CaseResult:
     kind = case.get("kind", "hook")
     try:
         return RUNNERS[kind](case)
+    except FixtureUnavailable as e:   # --skip-missing-fixtures: private source repo not here (CI)
+        return CaseResult(case.get("id", "?"), 1, case.get("suite", kind), status="skip",
+                          note=f"fixture snapshot '{e}' not built (source repo unavailable here)")
     except Exception as e:  # a crashing case must not take the run down
         r = CaseResult(case.get("id", "?"), 1, kind, status="error", note=f"{type(e).__name__}: {e}")
         r.checks.append(Check("harness_error", False, r.note))

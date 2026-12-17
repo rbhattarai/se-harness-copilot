@@ -31,6 +31,10 @@ jobs:
         run: bash plugins/se-harness-copilot/scripts/lint-shell.sh --strict
 
   evals-layer1:
+    # Deterministic, offline, free: runs the real hook/scaffold scripts against the table-driven
+    # cases in evals/datasets/l1_*.jsonl. Cases built on the pinned demo-loan-app / finance-portal
+    # snapshots need those private checkouts, so they report `skip` here and run locally
+    # (bash evals/run-evals.sh fixtures && bash evals/run-evals.sh).
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -40,7 +44,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Eval layer 1 (offline)
-        run: bash evals/run-evals.sh --layer 1 --jobs 4
+        run: bash evals/run-evals.sh --layer 1 --jobs 4 --skip-missing-fixtures
 
   portability-macos:
     runs-on: macos-latest

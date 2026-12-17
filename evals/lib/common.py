@@ -17,8 +17,11 @@ EVALS_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = EVALS_DIR.parent
 PLUGIN_DIR = REPO_ROOT / "plugins" / "se-harness-copilot"
 SCRIPTS_DIR = PLUGIN_DIR / "scripts"
-# Exercise the exact eval engine shipped with the Copilot plugin.
-sys.path.insert(0, str(SCRIPTS_DIR))
+# The eval engine (judge, stats, budget, versions) ships inside the Copilot plugin - the same code the
+# harness installs into projects - so the harness's own evals exercise it too.
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+RUBRICS_DIR = EVALS_DIR / "rubrics"
 DATASETS_DIR = EVALS_DIR / "datasets"
 GOLDEN_DIR = EVALS_DIR / "golden"
 FIXTURES_DIR = EVALS_DIR / "fixtures"
@@ -85,6 +88,8 @@ class Check:
     name: str
     ok: bool
     detail: str = ""
+    unknown: bool = False         # an LLM judge abstained ("the material doesn't say"): not scored,
+                                  # listed for human review instead of counting as a failure
 
 
 @dataclass
@@ -99,18 +104,34 @@ class CaseResult:
     cost_usd: float = 0.0
     note: str = ""
     known_gap: str = ""
+    # model-backed cases (L2/L3): reliability across k trials, and what it cost to get there
+    k: int = 0                    # trials run
+    passes: int = 0               # trials that passed on their own (no critical failure, score >= threshold)
+    pass_at_k: float | None = None
+    pass_hat_k: float | None = None
+    suspect: bool = False         # failed every trial: read the transcripts - often a broken task or grader
+    review: list[str] = field(default_factory=list)   # judge "unknown" verdicts waiting for a human
+    metrics: dict = field(default_factory=dict)       # mean turns / cost / wall seconds per trial
+    polarity: str = ""            # should | should_not (balanced-set bookkeeping)
 
     @property
     def failed_checks(self) -> list[Check]:
         return [c for c in self.checks if not c.ok]
 
     def to_json(self) -> dict:
-        return {
+        d = {
             "id": self.id, "layer": self.layer, "suite": self.suite, "status": self.status,
             "score": self.score, "samples": self.samples, "cost_usd": round(self.cost_usd, 4),
             "known_gap": self.known_gap, "note": self.note,
             "failed": [{"name": c.name, "detail": c.detail} for c in self.failed_checks],
         }
+        if self.k:
+            d.update({"k": self.k, "passes": self.passes, "pass_at_k": self.pass_at_k,
+                      "pass_hat_k": self.pass_hat_k, "suspect": self.suspect, "review": self.review,
+                      "metrics": self.metrics})
+        if self.polarity:
+            d["polarity"] = self.polarity
+        return d
 
 
 def finalize(res: CaseResult) -> CaseResult:
@@ -140,6 +161,10 @@ def cache_path(name: str) -> Path:
     return CACHE_DIR / name
 
 
+class FixtureUnavailable(Exception):
+    """A fixture snapshot isn't built and --skip-missing-fixtures is on: the case is skipped."""
+
+
 def build_fixture(name: str, dest: Path, init_git: bool = True) -> Path:
     """Materialize fixture `name` into `dest`: cached source snapshot + optional overlay.
 
@@ -152,6 +177,8 @@ def build_fixture(name: str, dest: Path, init_git: bool = True) -> Path:
         snap, _, overlay = name.partition("+")
         src = cache_path(snap)
         if not src.is_dir():
+            if os.environ.get("EVAL_SKIP_MISSING_FIXTURES") == "1":
+                raise FixtureUnavailable(snap)
             sys.exit(f"ERROR: fixture snapshot '{snap}' not built. Run: bash evals/run-evals.sh fixtures")
         shutil.copytree(src, dest, dirs_exist_ok=True)
         if overlay:

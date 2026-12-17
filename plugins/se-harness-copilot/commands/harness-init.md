@@ -362,7 +362,7 @@ Order matters; use the exact mechanics below.
    ```
    bash tools/harness/render-block.sh AGENTS.md <temp-agents-block>
    ```
-   This is the ONLY way to touch this file — never edit them directly, so hand-written
+   This is the ONLY way to touch this file — never edit it directly, so hand-written
    content outside the markers survives. The script stamps `sha=<hash>` on the END marker so
    later syncs can tell a hand-edited block from an untouched one. On a `--update` re-run, exit
    code **3** means the block was hand-edited and left untouched (`<target>.seaa.proposed` holds
