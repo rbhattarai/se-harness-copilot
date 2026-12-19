@@ -763,6 +763,159 @@ check "evalkit rubrics and self-tests are present" \
 check "agent prompt files contain LF only" \
   "$PY" -c "from pathlib import Path; fs=Path('plugins/se-harness-copilot/agents').glob('*.md'); assert all(b'\\r' not in p.read_bytes() for p in fs)"
 
+# --- v1.6.0: demo-loan-app trial fixes (ported from se-harness), Copilot paths ---
+SX="$(pwd)/plugins/se-harness-copilot/scripts"
+C=plugins/se-harness-copilot/commands
+# EGM (se-harness v1.5.1) is Claude Code only: never offered here, but shared manifests stay valid
+MV_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+for m in se-harness openspec spec-kit bmad egm; do
+  printf 'workspace:\n  name: acme\n  shared:\n    methodology: %s\n' "$m" > "$MV_FIX/method-$m.yaml"
+  check "workspace-validate: shared.methodology '$m' is accepted" \
+    bash plugins/se-harness-copilot/scripts/workspace-validate.sh "$MV_FIX/method-$m.yaml"
+done
+rm -rf "$MV_FIX"
+check "registry: egm is listed as unsupported and unavailable on Copilot" \
+  "$PY" -c "
+import json
+m = json.load(open('plugins/se-harness-copilot/registry/recommendations.json', encoding='utf-8'))['methodologies']
+e = m['egm']
+assert e['kind'] == 'unsupported' and e['available'] is False and 'marketplace' not in e and 'plugin' not in e"
+check "egm: no /harness-methodology-egm command or skill ships" \
+  bash -c "test ! -e $C/harness-methodology-egm.md && test ! -e plugins/se-harness-copilot/skills/harness-methodology-egm"
+check "egm: init and bootstrap never offer EGM as a methodology choice" \
+  bash -c "grep -q 'EGM.*is never offered here' $C/harness-init.md && grep -q 'EGM is never offered' $C/harness-bootstrap.md && ! grep -q 'harness-methodology-egm' $C/*.md"
+check "egm: goal falls back to the built-in loop with a one-line notice, no EGM skills" \
+  bash -c "f=$C/harness-goal.md; grep -q 'Methodology is EGM' \$f && grep -q \"EGM doesn't support Copilot CLI\" \$f && ! grep -q 'egm-draft\|egm-review\|egm-drift-report' \$f"
+check "no plugin command mentions Claude Code plugin install paths" \
+  bash -c "! grep -rn 'claude plugin \|\.claude/plugins\|CLAUDE_PLUGIN_ROOT\|CLAUDE_PROJECT_DIR' $C plugins/se-harness-copilot/skills"
+# init: memory question, workspace .env.harness, workspace approvals dir, launcher
+check "init: structural-memory question fits four options (four drivers, defer through Other)" \
+  bash -c "f=$C/harness-init.md; grep -q 'Fit the question in four options' \$f"
+check "init: workspace setup creates the workspace-root .env.harness" \
+  bash -c "f=$C/harness-init.md; grep -q 'Workspace-root \`.env.harness\`' \$f && grep -q 'env.harness.workspace.example\` to \`.env.harness\` at the' \$f"
+check "init: workspace root gets requirements/, approvals/ and the launcher" \
+  bash -c "grep -q 'approvals/.gitkeep. there' $C/harness-init.md && grep -q 'tools/harness/se-harness.sh' $C/harness-init.md"
+check "init/bootstrap: no AI feature means scaffold only, no judge/CI/secret" \
+  bash -c "grep -q 'no AI feature found, recommend \"not yet\"' $C/harness-init.md && grep -q 'No AI feature yet' $C/harness-bootstrap.md"
+# mem-graphify: app-only graphs, post-commit hook, no accidental LLM calls
+check "mem-graphify: managed .graphifyignore block keeps harness files out, never a whole tools/" \
+  bash -c "f=$C/harness-mem-graphify.md; grep -q '# >>> se-harness (managed by /harness-mem-graphify' \$f && grep -qx '   tools/harness/' \$f && grep -qx '   .harness/' \$f && ! grep -qx '   tools/' \$f && ! grep -qx '   .claude/' \$f"
+check "mem-graphify: the update hook is a git post-commit hook, Copilot postToolUse only as fallback" \
+  bash -c "f=$C/harness-mem-graphify.md; grep -q '## Post-commit update hook' \$f && grep -q 'install-graphify-git-hook.sh' \$f && grep -q 'Agent fallback (only if the user declines the git hook)' \$f && grep -q 'copilot-hook-adapter.sh post tools/harness/graphify-update-hook.sh' \$f"
+check "graphify runs with GRAPHIFY_BACKEND=none unless the user opted into LLM labels" \
+  bash -c "grep -q 'GRAPHIFY_BACKEND=none' $C/harness-mem-graphify.md && grep -q 'GRAPHIFY_BACKEND=none graphify update' $SX/graphify-update-hook.sh && grep -q 'llm_labels: false' plugins/se-harness-copilot/templates/profile.yaml"
+GH_FIX=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+GH_HOOK="$SX/graphify-update-hook.sh"
+mkdir -p "$GH_FIX/bin" "$GH_FIX/repo"
+printf '#!/usr/bin/env bash\necho "${PWD##*/} $*" >> "%s/calls.log"\n' "$GH_FIX" > "$GH_FIX/bin/graphify"; chmod +x "$GH_FIX/bin/graphify"
+( cd "$GH_FIX/repo" && git init -q && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'workspace:\n  units:\n    - name: a\n      path: app-a\n    - name: b\n      path: "app-b/"   # c\ncomponents:\n  - id: x\n    boundary:\n      path: app-c\n' > workspace.yaml \
+  && for u in app-a app-b app-c; do mkdir -p $u/.harness $u/graphify-out; printf 'memory:\n  structural_driver: graphify\n' > $u/.harness/profile.yaml; echo '{}' > $u/graphify-out/graph.json; echo x > $u/f.ts; done \
+  && git add -A && git commit -qm init && echo y >> app-b/f.ts && echo y >> app-c/f.ts && git commit -qam b ) >/dev/null 2>&1
+gh_run() { # <dir> <command>: run the hook there (Copilot CLI payload) with the fake graphify
+  rm -f "$GH_FIX/calls.log"
+  ( cd "$1" && printf '{"toolName":"bash","toolArgs":"{\\"command\\":\\"%s\\"}"}' "$2" | PATH="$GH_FIX/bin:$PATH" bash "$GH_HOOK" )
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$GH_FIX/calls.log" ] && break; sleep 0.3; done
+  cat "$GH_FIX/calls.log" 2>/dev/null
+}
+GH_R_ROOT=$(gh_run "$GH_FIX/repo" 'git commit -m x')
+GH_R_UNIT=$(gh_run "$GH_FIX/repo/app-a" 'git commit -m x')
+GH_R_ECHO=$(gh_run "$GH_FIX/repo" 'echo git commit')
+check "graphify hook at a mono-repo root refreshes only the touched units listed in units[].path" test "$GH_R_ROOT" = 'app-b update . --no-cluster'
+check "graphify hook inside a unit still refreshes that unit" test "$GH_R_UNIT" = 'app-a update . --no-cluster'
+check "graphify hook ignores a command that only mentions git commit" test -z "$GH_R_ECHO"
+GH_INST="$SX/install-graphify-git-hook.sh"
+GH_NOVENDOR=$(cd "$GH_FIX/repo" && bash "$GH_INST" >/dev/null 2>&1; echo $?)
+mkdir -p "$GH_FIX/repo/tools/harness" && cp "$SX/graphify-update-hook.sh" "$SX/hook-input.sh" "$SX/irreversible-cmd.sh" "$GH_FIX/repo/tools/harness/"
+GH_INST1=$(cd "$GH_FIX/repo" && bash "$GH_INST")
+GH_INST2=$(cd "$GH_FIX/repo" && bash "$GH_INST")
+rm -f "$GH_FIX/calls.log"
+( cd "$GH_FIX/repo" && echo z >> app-a/f.ts && PATH="$GH_FIX/bin:$PATH" git commit -qam user-commit ) >/dev/null 2>&1
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$GH_FIX/calls.log" ] && break; sleep 0.3; done
+GH_R_GIT=$(cat "$GH_FIX/calls.log" 2>/dev/null)
+GH_R_AGENT=$(gh_run "$GH_FIX/repo" 'git commit -m x')
+check "graphify git hook installer refuses until graphify-update-hook.sh is vendored" test "$GH_NOVENDOR" = 1
+check "graphify git hook installer installs once and is idempotent" bash -c "case '$GH_INST1' in installed:*) ;; *) exit 1;; esac; case '$GH_INST2' in 'already installed'*) ;; *) exit 1;; esac"
+check "graphify git hook refreshes the touched unit on a plain terminal commit" test "$GH_R_GIT" = 'app-a update . --no-cluster'
+check "graphify agent hook stands down when the git hook is installed (no double run)" test -z "$GH_R_AGENT"
+rm -rf "$GH_FIX"
+GI=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+( cd "$GI" && git init -q && mkdir -p tools/harness && cp "$GH_HOOK" tools/harness/ \
+  && printf '#!/bin/bash\necho mine\nexit 0\n' > .git/hooks/post-commit && cp .git/hooks/post-commit "$GI/orig" ) >/dev/null 2>&1
+GI_ADD=$(cd "$GI" && bash "$GH_INST" >/dev/null 2>&1; sed -n '1p;5,$p' .git/hooks/post-commit)
+GI_DEL=$(cd "$GI" && bash "$GH_INST" --uninstall >/dev/null 2>&1; cmp -s .git/hooks/post-commit "$GI/orig" && echo same)
+GI_PY=$(cd "$GI" && printf '#!/usr/bin/env python3\nprint(1)\n' > .git/hooks/post-commit && bash "$GH_INST" >/dev/null 2>&1; echo "$? $(grep -c 'se-harness' .git/hooks/post-commit)")
+check "graphify git hook installer keeps the user's own hook, block right after the shebang" test "$GI_ADD" = "$(printf '#!/bin/bash\necho mine\nexit 0')"
+check "graphify git hook --uninstall gives back the user's hook byte for byte" test "$GI_DEL" = same
+check "graphify git hook installer leaves a non-shell hook alone (exit 2)" test "$GI_PY" = '2 0'
+rm -rf "$GI"
+GUF=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$GUF/bin" "$GUF/u/.harness" "$GUF/u/graphify-out"
+printf '#!/usr/bin/env bash\ntouch "%s/called"\n' "$GUF" > "$GUF/bin/graphify"; chmod +x "$GUF/bin/graphify"
+printf 'memory:\n  structural_driver: codegraph\n  graphify:\n    llm_labels: false\n' > "$GUF/u/.harness/profile.yaml"; echo '{}' > "$GUF/u/graphify-out/graph.json"
+( cd "$GUF/u" && PATH="$GUF/bin:$PATH" bash "$SX/graphify-update-hook.sh" --git-post-commit ) >/dev/null 2>&1; sleep 1
+check "graphify hook reads structural_driver exactly (a graphify: key alone doesn't count)" test ! -e "$GUF/called"
+rm -rf "$GUF"
+# contract-check: an approved REQ's "## Contract changes" lets exactly those contracts through
+CCF=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+( cd "$CCF" && git init -q && git config user.email t@t && git config user.name t && git config core.autocrlf false \
+  && printf 'contracts:\n  - name: loan-api\n    file: api/openapi.yaml\n    provider: a\n    consumers: [b]\n  - name: other\n    file: api/other.yaml\n    provider: x\n    consumers: [y]\n' > workspace.yaml \
+  && mkdir -p api .harness/requirements .harness/approvals && echo a > api/openapi.yaml && echo a > api/other.yaml && git add -A && git commit -qm init \
+  && printf -- '---\nid: REQ-002\nstatus: draft\n---\n# REQ-002\n## Refined requirement\nx\n## Acceptance criteria\n- [ ] y\n## Out of scope\n- z\n## Contract changes\n- loan-api (api/openapi.yaml)\n' > .harness/requirements/REQ-002.md \
+  && git checkout -qb feat/REQ-002-x && bash "$SX/approve-requirement.sh" REQ-002 --yes && echo b >> api/openapi.yaml && git commit -qam "REQ-002 x" ) >/dev/null 2>&1
+CC_DECL=$(cd "$CCF" && bash "$SX/contract-check.sh" HEAD~1 >/dev/null 2>&1; echo $?)
+CC_UNDECL=$(cd "$CCF" && echo b >> api/other.yaml && git commit -qam more >/dev/null 2>&1; bash "$SX/contract-check.sh" HEAD~2 >/dev/null 2>&1; echo $?)
+check "contract-check: a contract the approved REQ declares under Contract changes passes" test "$CC_DECL" = 0
+check "contract-check: an undeclared contract change still blocks" test "$CC_UNDECL" = 2
+rm -rf "$CCF"
+# approval-guard: redirects to /dev/null aren't writes; real writes still blocked; launcher shown
+AGF=$(mktemp -d 2>/dev/null || mktemp -d -t seharness); mkdir -p "$AGF/.harness/approvals" "$AGF/.harness/requirements"
+ag() { ( cd "$AGF" && printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | bash "$SX/approval-guard.sh" >/dev/null 2>&1 ); echo $?; }
+check "guard: a read-only look with 2>/dev/null is allowed" test "$(ag 'ls .harness/approvals 2>/dev/null')" = 0
+check "guard: a write with 2>/dev/null in it is still blocked" test "$(ag 'echo x 2>/dev/null > .harness/approvals/f')" = 2
+mkdir -p "$AGF/tools/harness" && cp "$SX/se-harness.sh" "$AGF/tools/harness/"
+AG_MSG=$(cd "$AGF" && printf '{"tool_name":"Bash","tool_input":{"command":"bash x/approve-requirement.sh REQ-1"}}' | bash "$SX/approval-guard.sh" 2>&1 >/dev/null)
+check "guard: the approve command it shows is the stable launcher, not the versioned cache path" bash -c "printf '%s' \"\$1\" | grep -q 'bash tools/harness/se-harness.sh approve-requirement <REQ-ID>'" _ "$AG_MSG"
+check "guard: the agent can't run approve-requirement through the launcher" test "$(ag 'bash tools/harness/se-harness.sh approve-requirement REQ-1')" = 2
+rm -rf "$AGF"
+check "se-harness.sh launcher runs the sibling script and rejects odd names" bash -c "cd '$SX' && bash se-harness.sh approve-requirement status >/dev/null 2>&1; [ \$? -ne 127 ] && ! bash se-harness.sh 'x;rm' >/dev/null 2>&1"
+LXF=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+mkdir -p "$LXF/.copilot/p/se-harness-copilot/1.5.0/scripts" "$LXF/.copilot/p/se-harness-copilot/1.6.0/scripts" "$LXF/proj/tools/harness"
+for v in 1.5.0 1.6.0; do printf '{"version": "%s"}\n' "$v" > "$LXF/.copilot/p/se-harness-copilot/$v/plugin.json"; printf 'echo "ran %s $*"\n' "$v" > "$LXF/.copilot/p/se-harness-copilot/$v/scripts/approve-requirement.sh"; done
+cp "$SX/se-harness.sh" "$LXF/proj/tools/harness/"
+LX_OUT=$(cd "$LXF/proj" && HOME="$LXF" bash tools/harness/se-harness.sh approve-requirement REQ-1 2>&1)
+check "se-harness.sh falls back to the newest installed se-harness-copilot plugin" test "$LX_OUT" = 'ran 1.6.0 REQ-1'
+rm -rf "$LXF"
+# harness-check: Copilot hooks at a parent (mono-repo root) count for a unit
+HCF=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+( cd "$HCF" && git init -q && mkdir -p .github/hooks app/.harness/requirements && echo '{"version":1,"hooks":{}}' > .github/hooks/se-harness.json && echo '<!-- se-harness -->' > app/AGENTS.md ) >/dev/null 2>&1
+HC_OUT=$(cd "$HCF/app" && HOME="$HCF/nouser" bash "$SX/eval-run.sh" harness-check 2>&1)
+check "harness-check: Copilot hooks at the mono-repo root count for a unit" bash -c "printf '%s' \"\$1\" | grep -q 'PASS hooks:'" _ "$HC_OUT"
+rm -rf "$HCF"
+# doc-extract --images: embedded pictures out of a .docx
+DXF=$(mktemp -d 2>/dev/null || mktemp -d -t seharness)
+"$PY" -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('word/document.xml','<w/>'); z.writestr('word/media/image1.png','x'); z.writestr('word/media/image2.emf','x'); z.close()" "$DXF/t.docx" 2>/dev/null
+DX_OUT=$(bash "$SX/doc-extract.sh" --images "$DXF/t.docx" -o "$DXF/out" 2>/dev/null | sed 's#.*/##')
+check "doc-extract --images unpacks a .docx's viewable pictures (skips emf)" test "$DX_OUT" = image1.png
+rm -rf "$DXF"
+# command docs
+check "question rules (four options, no None in multiSelect) in init/bootstrap/scan/conventions" \
+  bash -c "for f in harness-init harness-bootstrap harness-scan harness-conventions; do grep -q '^## How to ask' $C/\$f.md && grep -q 'No \"None\" option in a multiSelect' $C/\$f.md || exit 1; done"
+check "scan/conventions/bootstrap take --unit <name>, matched exactly" \
+  bash -c "for f in harness-scan harness-conventions harness-bootstrap; do grep -q '^argument-hint:.*--unit <name>' $C/\$f.md && grep -q 'Never fuzzy-match' $C/\$f.md || exit 1; done"
+check "cloud: oci is an allowed value (profile, init, registry)" \
+  bash -c "grep -q 'oci' plugins/se-harness-copilot/templates/profile.yaml && grep -q 'gcp / oci' $C/harness-init.md && grep -q '\"oci\"' plugins/se-harness-copilot/registry/recommendations.json"
+check "no plugin file shows a --config form carrying a Langfuse key" \
+  bash -c "! grep -rn -- '--config LANGFUSE_SECRET_KEY\|--config LANGFUSE_PUBLIC_KEY' plugins/se-harness-copilot docs"
+check "bootstrap: port check before a localhost host; Prettier/line-ending blocks; MCP env credentials" \
+  bash -c "f=$C/harness-bootstrap.md; grep -q 'Port check before offering a localhost host' \$f && grep -q '.prettierignore' \$f && grep -q 'text eol=lf' \$f && grep -q 'GITHUB_PERSONAL_ACCESS_TOKEN' \$f && ! grep -qx '   CLAUDE.md' \$f"
+check "wiki: MCP-loaded check, bare ATLASSIAN_BASE_URL, pictures, transcript glossary" \
+  bash -c "f=$C/harness-mem-wiki.md; grep -q 'Are the MCP tools loaded in this session' \$f && grep -q 'is the bare site URL' \$f && grep -q 'doc-extract.sh --images' \$f && grep -q 'Domain terms get misheard' \$f"
+check "goal: tracker/branch preflight, story transitions, test issue type, approval and memory commits" \
+  bash -c "f=$C/harness-goal.md; grep -q '### 0c. Tracker and branch readiness' \$f && grep -q 'Keep the story.s status moving' \$f && grep -q 'Test cases need a test issue type' \$f && grep -q 'Then commit the approval yourself' \$f && grep -q 'chore(memory): REQ-NNN session' \$f && grep -q 'close it as' \$f"
+check "AGENTS.md template: offer /harness-goal, never stash/switch unasked, scratch data" \
+  bash -c "grep -q 'never build new work on another REQ' plugins/se-harness-copilot/templates/AGENTS.md.tmpl && grep -q 'scratch copy of any local data' plugins/se-harness-copilot/templates/AGENTS.md.tmpl"
+
 # --- privacy invariant: plugins make no network calls (see PRIVACY.md) ---
 check "no network calls in plugin scripts" \
   bash -c "! grep -rlE 'curl |wget |Invoke-WebRequest|Invoke-RestMethod' plugins/*/scripts/"
