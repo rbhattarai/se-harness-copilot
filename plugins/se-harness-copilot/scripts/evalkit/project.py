@@ -1065,6 +1065,32 @@ def cmd_status(args) -> int:
 
 # ============================================================================= harness-check (B21)
 
+def _harness_wired() -> bool:
+    """Is se-harness switched on where this directory's Copilot sessions run? Repo-level hooks
+    (`.github/hooks/`) and the vendored `tools/harness/` live at the repo root, which in a mono-repo
+    is not the app's own directory, so look in this directory and each parent up to the git root.
+    A plugin installed with `copilot plugin install` runs its hooks in every session, so an
+    installed se-harness-copilot plugin with a hooks.json counts too."""
+    here = Path.cwd().resolve()
+    for d in (here, *here.parents):
+        hooks = d / ".github" / "hooks"
+        if (hooks.is_dir() and any(hooks.glob("*.json"))) or (d / "tools" / "harness" / "gate-check.sh").exists():
+            return True
+        if (d / ".git").exists():
+            break
+    home = Path.home()
+    override = os.environ.get("SE_HARNESS_USER_PLUGIN_ROOTS")  # os.pathsep-separated; tests use it
+    roots = ([Path(r) for r in override.split(os.pathsep) if r] if override is not None
+             else [home / ".copilot", home / ".vscode" / "agent-plugins"])
+    for root in roots:
+        try:
+            if any("se-harness-copilot" in str(f) for f in root.rglob("hooks.json")):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def cmd_harness_check(args) -> int:
     """Deterministic checks that the INSTALLED harness actually protects THIS project: its gates run
     against this repo's own .harness/ settings in a throwaway copy. Free; run after /harness-update."""
@@ -1113,9 +1139,9 @@ def cmd_harness_check(args) -> int:
             "file_path": ".harness/requirements/REQ-900.md", "old_string": "status: draft", "new_string": "status: approved"}})
         check("approval: the agent can't flip a REQ to approved", code == 2, f"exit {code}")
 
-    wired = Path(".github/hooks").exists() or Path("tools/harness/gate-check.sh").exists()
-    check("hooks: the harness is enabled for this project (Copilot hooks)", wired,
-          "no Copilot hooks or vendored gate-check.sh - gates won't fire")
+    check("hooks: the harness is enabled for this project (Copilot hooks)", _harness_wired(),
+          "no Copilot hooks or vendored gate-check.sh here or in a parent up to the repo root, and no "
+          "installed se-harness-copilot plugin - gates won't fire")
     agents = Path("AGENTS.md")
     check("AGENTS.md carries the generated harness block", agents.exists() and "se-harness" in
           agents.read_text(encoding="utf-8", errors="replace"), "missing - /harness-sync re-renders it")

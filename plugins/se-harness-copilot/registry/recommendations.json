@@ -16,10 +16,15 @@
       "install": "uvx --from git+https://github.com/github/spec-kit.git specify init --here",
       "note": "Installs /speckit.* commands into the repo. Requires uv (Python). Not yet delegated to by /harness-goal (installed for the user's own parallel/manual use) — it runs its own built-in loop regardless, same as se-harness (built-in), until that integration is built."
     },
+    "egm": {
+      "kind": "unsupported",
+      "available": false,
+      "note": "Elephant-Goldfish Model (github.com/google/elephant-goldfish-model). Not available in se-harness-copilot: EGM does not support GitHub Copilot CLI as a host (Claude Code, Codex CLI and Antigravity only), so it is never offered or installed here. If a workspace manifest shared with Claude Code users says methodology: egm, /harness-goal on Copilot says so once and runs the built-in se-harness loop."
+    },
     "openspec": {
       "kind": "cli",
       "install": "npm install -g @fission-ai/openspec@latest",
-      "note": "Delta-based SDD, best for brownfield. Requires Node 20+. Package name is @fission-ai/openspec (github.com/Fission-AI/OpenSpec) — the unscoped 'openspec' npm package is an unrelated 0.0.0 placeholder, not this project. se-harness's own /harness-methodology-openspec handles the fuller gated install-plus-init sequence (/harness-bootstrap hands off to it rather than running the bare install command) and /harness-goal actually drives the lifecycle: step 3 runs /opsx:propose to seed the REQ, step 10 runs /opsx:archive to close it — the only methodology actually delegated to today besides se-harness (built-in) itself."
+      "note": "Delta-based SDD, best for brownfield. Requires Node 20+. Package name is @fission-ai/openspec (github.com/Fission-AI/OpenSpec) — the unscoped 'openspec' npm package is an unrelated 0.0.0 placeholder, not this project. se-harness's own /harness-methodology-openspec handles the fuller gated install-plus-init sequence (/harness-bootstrap hands off to it rather than running the bare install command) and /harness-goal actually drives the lifecycle: step 3 runs /opsx:propose to seed the REQ, step 10 runs /opsx:archive to close it. Delegated to today alongside EGM and se-harness (built-in) itself."
     }
   },
   "stack": {
@@ -53,7 +58,8 @@
     "azure":      { "plugins": ["azure"] },
     "gcp":        { "plugins": [], "note": "no umbrella GCP plugin — per-service (cloud-sql-*, bigquery, alloydb) chosen by stack" },
     "vercel":     { "plugins": [], "note": "no official plugin as of 2026-07 — Vercel MCP via .mcp.json" },
-    "cloudflare": { "plugins": ["cloudflare"] }
+    "cloudflare": { "plugins": ["cloudflare"] },
+    "oci":        { "plugins": [], "note": "Oracle Cloud Infrastructure: no marketplace plugin as of 2026-12; deploys stay behind the irreversible gate (terraform, kubectl, helm)" }
   },
   "always": {
     "plugins": ["code-review", "commit-commands", "context7"],
@@ -124,7 +130,7 @@
   },
   "sources": {
     "jira_or_confluence": { "plugins": ["atlassian"] },
-    "github":             { "plugins": ["github"] },
+    "github":             { "plugins": ["github"], "env": ["GITHUB_PERSONAL_ACCESS_TOKEN"], "note": "the plugin's MCP server sends Authorization: Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}; unset, it fails as a bad auth header. Set it in the shell Copilot starts from (e.g. from gh auth token) and restart." },
     "gitlab":             { "plugins": ["gitlab"] },
     "linear":             { "plugins": ["linear"] },
     "figma_design_system": { "plugins": ["figma"], "note": "only when org has a Figma design system (B11)" }
