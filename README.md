@@ -18,7 +18,7 @@ wraps a full software-engineering lifecycle around GitHub Copilot: it learns you
 agents, and runs each goal through requirement → stories → implementation → tests → PR →
 deploy — pausing at **three human-approval gates that are enforced by hooks, not prompts**.
 The agent literally cannot open the PR, push, or deploy until *you* approve the requirement
-by running `approve-requirement.sh` yourself, which records a fingerprint of what you
+by running the approval command yourself, which records a fingerprint of what you
 approved. The agent can't write that record, and changing an approved requirement afterwards
 re-locks the gate.
 
@@ -31,7 +31,8 @@ repos/components does the harness create an inspectable `workspace-plan.md`, han
 check — not just each piece's own tests — before the usual gates will let anything ship.
 
 This is the GitHub Copilot edition of [se-harness](https://github.com/rbhattarai/se-harness),
-kept in step with its releases (currently v1.5.0) and limited to Copilot surfaces.
+kept in step with its releases (currently v1.6.0) and limited to Copilot surfaces. Upstream's
+EGM methodology (v1.5.1) is Claude Code only and isn't offered here; see [Status](#status).
 
 ## What you get
 
@@ -158,8 +159,11 @@ It writes `.harness/requirements/REQ-001.md` and the gate hook blocks PR/push/de
 **you** approve it in your own terminal (the agent is blocked from running it itself):
 
 ```bash
-bash tools/harness/approve-requirement.sh REQ-001
+bash tools/harness/se-harness.sh approve-requirement REQ-001
 ```
+
+`se-harness.sh` is a small launcher `/harness-init` vendors into `tools/harness/`, so the command
+stays the same across plugin updates (`bash tools/harness/approve-requirement.sh REQ-001` works too).
 
 **Multi-repo product** — either clone all repos side-by-side yourself and add a
 `workspace.yaml` (from
@@ -267,7 +271,7 @@ Full walkthrough with exact commands and smaller single-unit goals to try first:
 | `/harness-export` | Agents + hooks for the Copilot coding agent (`.github/`) or Cursor rules, with a capability report |
 | `/harness-methodology-openspec` | Install/init OpenSpec where chosen; `/harness-goal` drives its propose/archive lifecycle |
 | `/harness-mem-wiki` | Synthesize Jira/Confluence/SharePoint/NAS documents and video into the workspace-level domain wiki |
-| `/harness-mem-graphify` | Build/maintain Graphify structural-memory indexes — per repo, and merged at workspace level |
+| `/harness-mem-graphify` | Build/maintain Graphify structural-memory indexes — per repo, and merged at workspace level; app-only graphs, and an opt-in git post-commit hook keeps them fresh |
 | `/harness-mem-codegraph` | Install, index and refresh the CodeGraph driver (confirms install and telemetry first) |
 | `/harness-mem-codebase-memory` | Install, index and refresh the codebase-memory driver, with optional cross-repo linking |
 | `/harness-mem-sourcegraph` | Connect the Sourcegraph driver (Cloud or self-hosted), verify it, and report which repos the instance has indexed |
@@ -288,8 +292,25 @@ Full walkthrough with exact commands and smaller single-unit goals to try first:
 
 ## Status
 
-**v1.5.0** (in step with upstream se-harness v1.5.0): sixteen commands, a 13-agent roster, a
-298-test suite and 253 offline eval cases in CI. v1.5.0 added AI evals for the projects the
+**v1.6.0** (in step with upstream se-harness v1.6.0): sixteen commands, a 13-agent roster, a
+346-test suite and 253 offline eval cases in CI. v1.6.0 has the fixes from upstream's first full
+trial install on a two-app mono-repo:
+- a git **post-commit hook** that keeps Graphify's graph fresh after every commit, the user's included;
+- app-only graphs, and Graphify never calls an LLM unless `memory.graphify.llm_labels: true`;
+- intended contract changes declared in the REQ (`## Contract changes`) and covered by the approval;
+- a stable approval launcher (`tools/harness/se-harness.sh`), and `/harness-goal` commits the
+  approval record and the memory log itself;
+- `--unit <name>` on `/harness-scan`, `/harness-conventions` and `/harness-bootstrap` for per-app runs
+  from the workspace root;
+- tighter question design (four options at most), bootstrap checks (ports, secrets, formatter,
+  credentials) and a goal-loop preflight (tracker login, branch base).
+
+Upstream v1.5.1 added **EGM** (Elephant-Goldfish Model) as a methodology. EGM doesn't support
+Copilot CLI, so this edition never offers or installs it: the registry lists it as unavailable, and a
+workspace manifest shared with Claude Code users that says `methodology: egm` stays valid, with
+`/harness-goal` saying so once and running its built-in loop.
+
+v1.5.0 added AI evals for the projects the
 harness sets up (`/harness-eval`, `/harness-eval-improve`), human-only requirement approval with
 REQ-scoped gates, run state, the shared structural-memory skill, the read-only reviewer and its
 design-review step, and shell lint with a `bash -n` fallback. See [CHANGELOG.md](./CHANGELOG.md).
@@ -313,10 +334,11 @@ plugins/se-harness-copilot/           # the plugin (source of truth)
   skills/                             # harness skills (structural-memory, requirement-grill,
                                       # wiki-*, ...) + each /harness-* command as a skill
   scripts/                            # gate-check (+ irreversible-cmd classifier), approval-guard,
-                                      # approve-requirement, hook-input, run-state, org-validate,
+                                      # approve-requirement, se-harness (launcher), hook-input, run-state, org-validate,
                                       # memory-log, contract-check, eval-run (+ evalkit/),
                                       # lint-shell, copilot-hook-adapter, workspace-*,
-                                      # render-block, migrate (+ migrations/), doc-extract, ...
+                                      # render-block, migrate (+ migrations/), doc-extract,
+                                      # graphify-update-hook (+ install-graphify-git-hook), ...
   registry/                           # profile → plugin mappings (recommender data)
   templates/                          # profile/env/requirement/AGENTS/mcp/workspace/hooks,
                                       # memory seeds, conventions, evals scaffold, fragments

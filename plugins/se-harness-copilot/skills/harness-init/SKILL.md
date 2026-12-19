@@ -8,6 +8,18 @@ Set up the se-harness around the current repository. Interview the user, then ge
 per-project artifacts. **Idempotent**: re-running updates only generated content, never
 hand-written files.
 
+## How to ask (every question in this command)
+AskUserQuestion shows at most **four options** plus its own automatic **Other**. Live trials hit
+each of these, so:
+- **Never more than four options.** Split by group or ask a follow-up; never drop a real choice
+  to make room.
+- **No option that means "type in Other"** (e.g. "Add or reword (type in Other)"): Other already
+  is that. Say in the question text what to type there.
+- **No "None" option in a multiSelect**: it can be ticked together with real choices. Selecting
+  nothing means none; say so in the question text.
+- **Short questions.** One or two sentences. Put evidence, tables and long descriptions in your
+  message before the question, and keep each option's description to one line.
+
 ## Step 0 — Guard
 If `.harness/profile.yaml` already exists and `$ARGUMENTS` does not contain `--update`:
 show the existing profile summary and ask whether to update it or abort. Never silently
@@ -96,7 +108,22 @@ workspace and that you'll report progress as you go.
    for decisions that span the whole product, starting with the choices just made. Create
    `.harness/memory/{MEMORY.md,SCRATCHPAD.md,daily/.gitkeep,wiki/index.md,wiki/log.md}` at the
    workspace root, same templates as Step 7 point 4, and log today's methodology/
-   structural-memory/org decisions as the first daily entry.
+   structural-memory/org decisions as the first daily entry. Also create
+   `.harness/requirements/.gitkeep` and `.harness/approvals/.gitkeep` there (Step 0a already
+   vendored `tools/harness/`, the `se-harness.sh` launcher included, at the root):
+   `/harness-goal` run from the workspace root, the usual place for a goal that spans units,
+   writes its REQ and the human's approval record at the root.
+   **Workspace-root `.env.harness`**: org-wide credentials (Jira/Confluence, GitHub, SharePoint,
+   NAS) live here, once for the whole workspace, never in a unit. Copy
+   `tools/harness/templates/env.harness.workspace.example` to `.env.harness` at the
+   workspace root **only if it doesn't already exist** (leave an existing one untouched; never
+   read or print its values). If the workspace root is inside a git repo (`git rev-parse
+   --is-inside-work-tree`; true for a mono-repo, false for a plain sibling-clone folder), append
+   the lines of `tools/harness/templates/gitignore.harness` that aren't already in that
+   repo's `.gitignore`, the same way as Step 7 point 3. Tell the user it exists and that it is
+   filled only when they want `/harness-mem-wiki` or the Atlassian/GitHub tools. Don't ask them to
+   fill it now. A live trial left it out and the user found it missing only at
+   `/harness-mem-wiki`.
 3. **Loop.** For each unit, in order: `cd` into it and run Steps 2 through 8 of this same
    command, directly — you're already running the command, so continue the flow yourself
    rather than telling the user to re-invoke it. Steps 4-6's inheritance logic now finds
@@ -153,10 +180,11 @@ the evidence you present.
     choices (Step 1b point 1) get asked **once here**, written to this same repo-root
     `workspace.yaml`'s `shared:` block (there's no separate workspace root to write them to —
     the mono-repo's own root *is* the workspace root); write the workspace-level memory
-    scaffold (Step 1b point 2) at this repo's root too, distinct from any unit's own
-    `.harness/memory/`. Then, for each chosen unit, `cd` into it and run Steps 2 through 8 of
+    scaffold and the workspace-root `.env.harness` (both Step 1b point 2) at this repo's root
+    too, distinct from any unit's own `.harness/memory/` and `.env.harness`. Then, for each chosen unit, `cd` into it and run Steps 2 through 8 of
     this same command directly (Step 1b point 3's exact mechanism) — the repo root itself never
-    gets its own `.harness/profile.yaml`, only `workspace.yaml` and the shared memory scaffold;
+    gets its own `.harness/profile.yaml`, only `workspace.yaml`, the shared memory scaffold and the
+    workspace-root `.env.harness`;
     each unit gets its own full bootstrap. Finalize and report the same way Step 1b point 4
     does, unit | bootstrapped? | stack | methodology | structural_driver | notes.
 - **No markers, but internal module structure is evident** (Spring Modulith
@@ -206,7 +234,11 @@ Ask only what wasn't detected and isn't already inherited. Cover:
    Spec Kit installs the tool via `/harness-bootstrap` for the user's own parallel/manual use,
    but `/harness-goal` still runs its own built-in loop regardless, exactly like choosing
    se-harness (built-in) — say this plainly when either comes up, don't imply parity with
-   OpenSpec. If this repo's choice **deviates** from an inherited workspace default, that's a
+   OpenSpec. **EGM** (Elephant-Goldfish Model) is never offered here: it doesn't support Copilot
+   CLI. If an inherited workspace default is `egm` (a manifest shared with Claude Code users),
+   say once that it isn't available on Copilot and record
+   `methodology: se-harness   # workspace default is egm — not available on Copilot`. If this repo's choice
+   **deviates** from an inherited workspace default for any other reason, that's a
    documented exception: record it as an inline comment next to `methodology:` in this repo's
    `profile.yaml` (e.g. `methodology: bmad   # workspace default is openspec — deviates because
    <reason>`), never a silent divergence.
@@ -214,7 +246,7 @@ Ask only what wasn't detected and isn't already inherited. Cover:
    offer presets first — `Python (FastAPI + Postgres)`, `Node + React (Express/Postgres/Redis)`,
    `Node + Angular`, `Other (specify)` — then confirm databases/messaging/devops details.
 3. **DevOps + cloud**: CI system, container approach (default docker-compose), cloud target
-   (aws / azure / gcp / vercel / none-yet).
+   (aws / azure / gcp / oci / vercel / cloudflare / none-yet).
 4. **Non-code sources** (workspace-scoped by default): Jira project key, Confluence space keys,
    SharePoint sites, NAS document paths, NAS video paths (each optional — record ""/`[]` when
    not used). Recording a path here doesn't ingest anything — `/harness-mem-wiki` is what
@@ -243,8 +275,11 @@ None of these are required — record empty lists if the org has none; don't nag
 4. **Guardrails** (optional, off by default) — policy on what the agent should and shouldn't help
    with. Read `tools/harness/templates/guardrails.preset.txt` (`id | label | rule` per line)
    and ask in two steps: (a) AskUserQuestion, multiSelect, one option per preset line using its label
-   (the ones marked "(recommended)" first) plus **None — no guardrails**; (b) then ask whether to
-   **add rules of their own** (free text, one per line) or **reword** any selected rule. Write the final
+   (the ones marked "(recommended)" first; at most four, so split into two questions if the preset
+   has more), with **no "None" option**: the question text says "Select none for no guardrails";
+   (b) only if they selected any, ask once whether to keep them as they are (one option, recommended)
+   or change them, with the question text saying "To add or reword a rule, type it in Other". Never
+   offer an option that itself says "type in Other". Write the final
    rule texts to `org.guardrails`, one rule per line. The rule text carries deliberate carve-outs
    (business-domain questions, authorized security work) — if the user rewrites a rule, don't
    silently strengthen or weaken it. Never invent guardrails and never infer them from the code. Say
@@ -277,7 +312,20 @@ URL, not name — codebase-memory-mcp, Graphify, or **Sourcegraph**; each has it
 `/harness-mem-*` command that bootstrap hands off to, so init only records the choice — and for CodeGraph, which
 project, as `memory.codegraph.variant`), summarizing each option's tradeoff from the
 registry's `note` field in a sentence or two, plus an explicit **defer** choice (valid; this is
-an open bake-off, not a requirement — don't nag about it later). Record the answer:
+an open bake-off, not a requirement — don't nag about it later).
+
+**Fit the question in four options.** AskUserQuestion shows at most four options plus its own
+automatic "Other", and there are four drivers plus defer — so a fifth option gets dropped, and a
+live trial lost Sourcegraph that way. Ask it exactly like this:
+- The four options are the four drivers, in this order: **Graphify**, **CodeGraph**,
+  **codebase-memory-mcp**, **Sourcegraph**. CodeGraph is one option; which of the two projects is
+  a follow-up question only when it's picked.
+- **Defer** is not an option. Say it in the question text instead: *"Not sure yet? Choose Other and
+  type `defer`, and you can pick later with `/harness-bootstrap --reconfigure memory`."* Treat
+  "defer", "later", "skip", "none" or "not now" typed in Other as defer.
+- Never drop a driver to make room, and never split the drivers across two questions.
+
+Record the answer:
 - **Workspace exists** → write it to `shared.memory.structural_driver` in the workspace
   manifest (confirm first, it's a file outside this repo) so every unit inherits the same
   choice; echo it into this repo's `profile.yaml` too (`memory.structural_driver`) for local
@@ -301,32 +349,53 @@ the user isn't left wondering why nothing got indexed yet.
 
 ## Step 6b — AI evals (every project)
 
-This step records choices only; `/harness-bootstrap` installs adapters and scaffolds eval files.
-Explain the two scopes:
+Like Step 6, this records a **choice**: `/harness-bootstrap` installs and configures, init runs
+nothing. Tell the user once, plainly, that the harness sets up AI evals in this project, in two
+scopes:
 
-1. **Harness check** — deterministic, free checks that Copilot hooks still enforce project
-   gates. Offered to every project; on by default.
-2. **Product evals** — golden cases and rubrics for the project's own AI features. Recommend
-   them when `/harness-scan` found an LLM SDK in use; offer them otherwise. The built-in
-   `tools/harness/eval-run.sh` runner owns approval, budget, and REQ gating.
+1. **harness-check** — deterministic checks that the installed Copilot hooks still block what they should
+   (a push without an approved REQ, an agent writing an approval). Free, no model calls, offered to
+   every project, AI or not. Default: on.
+2. **Product evals** — golden cases and rubrics for the project's **own** AI features (a chatbot,
+   RAG answer, classifier, agent). **Recommend** them when Step 4 or `/harness-scan` found AI
+   features (an LLM SDK that is actually called). With **no AI feature found, recommend "not yet"**
+   (a live trial on an app with no AI feature got a gpt-5 judge, eval CI, a dev dependency and an
+   `OPENAI_API_KEY` repo secret it had no use for). The built-in runner (`tools/harness/eval-run.sh`,
+   Python stdlib only) is always the base: it owns the REQ gate, the human approval of rubrics, the
+   budget cap and the judge policy.
 
-Ask in one batch:
-- Product evals now / not yet (`deferred`, `/harness-sync` will ask again) / no thanks
-  (`declined`).
-- Optional adapters from `tools/harness/registry/recommendations.json`: promptfoo, DeepEval,
-  Arize Phoenix, Langfuse datasets, and Braintrust. None is a valid choice.
-- If product evals are selected, the judge provider/model. It must be a different model family
-  from the feature being graded. If the user cannot provide one, offer a different model in the
-  same family, record `allow_same_family: true`, and explain the weaker scores. Never use the
-  feature's own model as its judge. Record only the key's environment-variable name.
-- Default budget: $15 per run. Ask only if they want another cap.
+Then ask (one AskUserQuestion batch, `multiSelect` on adapters):
+- **Product evals**: now / not yet (`deferred`, `/harness-sync` asks again) / no thanks (`declined`).
+  The recommended option is "now" only when an AI feature was found, else "not yet". If the user
+  picks "now" with no AI feature, it still records `configured`, and bootstrap sets up only the
+  runner and an empty `evals/` (no judge, adapter, dependency, CI workflow or secret) while
+  `evals.ai_features` is empty. Skip the adapter and judge questions in that case.
+- **Adapters** (optional, any number, on top of the built-in runner) — summarise each from
+  `evals.adapters.<name>.label` and `suits` in `tools/harness/registry/recommendations.json`:
+  promptfoo, DeepEval, Arize Phoenix (or the hosted Arize AX), Langfuse datasets (suggest it when
+  `observability.provider` is langfuse), Braintrust. Ask this only when product evals are "now".
+  It is a multiSelect with no "None" option: the question text says "Select none to use only the
+  built-in runner". Five adapters don't fit in four options: offer the four that suit the stack and
+  name the fifth in the question text as something to type in Other.
+- **Judge** (only when product evals are chosen): which provider and model grades the outputs.
+  State the rule from `evals.judge_policy`: the judge must come from a **different model family**
+  than the feature it grades (e.g. a GPT or Gemini judge for a Claude feature, or a Claude judge for
+  a GPT feature). Ask the user for that provider. **If they cannot provide one**, suggest a
+  different model of the same family (e.g. a larger or newer model than the one the feature uses),
+  record `allow_same_family: true`, and tell them the scores are weaker and the report will say so.
+  Never pick the model under test as its own judge. Record the provider, model, family and the
+  **name** of the env var holding the key — never a key.
+- **Budget**: default `$15` per run (model calls of the feature plus the judge). Over the cap the
+  runner asks whether to continue or stop; in CI it stops and keeps partial results. Ask only if
+  they want a different number.
 
-Record `status`, `configured`, `ai_features`, `adapters`, `judge`, `budget_usd`, `harness_check`, and
-`decided` in `profile.yaml`'s `evals:` block. For a workspace, offer to store judge and budget
-defaults in `shared.evals` (confirm first); each unit keeps its own feature inventory and cases.
-Set `status: configured` when the user opts in, but keep `configured: false` until
-`/harness-bootstrap` scaffolds and validates the eval files. `deferred`/`declined` remain false
-until the user later enables them.
+Record the answers in `profile.yaml`'s `evals:` block (`status`, `adapters`, `judge`, `budget_usd`,
+`harness_check`, `decided: <today>`). In a workspace, offer to store the judge and budget in
+`shared.evals` of the workspace manifest (confirm first; it is a file outside this repo) so units
+inherit them; each unit keeps its own `ai_features` and cases.
+Also record `configured` and `ai_features` there: set `status: configured` when the user opts in,
+but keep `configured: false` until `/harness-bootstrap` scaffolds and validates the eval files.
+`deferred`/`declined` keep `configured: false` until the user later enables them.
 
 ## Step 7 — Generate artifacts
 Order matters; use the exact mechanics below.
@@ -338,8 +407,10 @@ Order matters; use the exact mechanics below.
    secrets only (cloud-provider creds matching its `cloud:` field, anything else repo-specific)
    — it no longer carries Jira/Confluence/SharePoint/GitHub placeholders; those are org-wide,
    not per-repo, and live in a **workspace-root** `.env.harness` instead
-   (`tools/harness/templates/env.harness.workspace.example`), which `/harness-mem-wiki` creates and reads, not
-   this command. Tell the user which repo-level vars to fill for what this repo actually needs.
+   (`tools/harness/templates/env.harness.workspace.example`). In a workspace, Step 1b
+   point 2 creates that file (also on the mono-repo path in Step 3). `/harness-mem-wiki` reads
+   it, and creates it only if it is still missing. Tell the user which repo-level vars to fill
+   for what this repo actually needs.
 3. **`.gitignore`** — append each line of `tools/harness/templates/gitignore.harness` that isn't already
    present (grep before append; create `.gitignore` if missing).
 4. **Memory scaffold** (skip any file that already exists):
@@ -352,6 +423,11 @@ Order matters; use the exact mechanics below.
    .harness/requirements/           (empty dir, .gitkeep)
    .harness/approvals/              (empty dir; human-written approval records)
    ```
+   `se-harness.sh` is the stable way a human runs an approval from their own terminal
+   (`bash tools/harness/se-harness.sh approve-requirement REQ-NNN`): it runs the vendored script
+   beside it (Step 0a copied the whole `scripts/` bundle), else the newest installed
+   se-harness-copilot plugin, so the command survives plugin updates. The plugin cache path
+   carries the version (`.../se-harness-copilot/1.6.0/scripts/...`) and breaks after the next update.
 5. **`.harness/org-rules.txt`** — one line per banned pair from the org answers:
    `banned:<never>:use <use> (<reason>)`. Empty file if none (the org-validate hook no-ops).
 6. **AGENTS.md** — render the *inner* content of

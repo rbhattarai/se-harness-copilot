@@ -395,7 +395,7 @@ For a new feature/fix in, say, `backend-core`:
 1. In VS Code (backend-core), Copilot Chat agent mode → run the `/harness-goal` prompt file
    with your goal. It will grill you (answer honestly, including what's out of scope), read
    memory, then create `.harness/requirements/REQ-NNN.md` via `new-requirement.sh`.
-2. **You** review the REQ and run `bash tools/harness/approve-requirement.sh REQ-NNN` in your own terminal — that is gate 1, and the PR template
+2. **You** review the REQ and run `bash tools/harness/se-harness.sh approve-requirement REQ-NNN` in your own terminal (the stable launcher; `bash tools/harness/approve-requirement.sh REQ-NNN` does the same) — that is gate 1, and the PR template
    asks for this file.
 3. Continue: story/test cases to Jira (Atlassian MCP), design, implementation (worktrees via
    `worktree-task.sh` if parallel tasks), tests. Cross-repo impact: run

@@ -406,7 +406,10 @@ def run_project_eval(case: dict) -> CaseResult:
         write_reqs(root, case.get("req"))
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "fixture", "--allow-empty")
-        base_env = dict(os.environ, EVAL_NONINTERACTIVE="1")
+        # Plugins installed on this machine must not count as "wired" for the fixture project.
+        no_plugins = root / ".no-user-plugins"
+        no_plugins.mkdir(exist_ok=True)
+        base_env = dict(os.environ, EVAL_NONINTERACTIVE="1", SE_HARNESS_USER_PLUGIN_ROOTS=str(no_plugins))
         for key in ("EVAL_JUDGE_PROVIDER", "EVAL_JUDGE_MODEL", "EVAL_JUDGE_FAMILY", "EVAL_FAKE_JUDGE"):
             base_env.pop(key, None)
 

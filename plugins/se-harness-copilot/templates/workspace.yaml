@@ -51,9 +51,9 @@ workspace:
     # answer back here so every other unit inherits it too. A unit MAY deviate (e.g. a
     # different methodology) — that's a documented exception, recorded as a comment next to
     # the field in that unit's own .harness/profile.yaml, not a silent divergence.
-    methodology: ""          # se-harness | openspec | spec-kit | bmad — workspace-wide
+    methodology: ""          # se-harness | openspec | spec-kit | bmad (egm: Claude Code only) — workspace-wide
                               # default. "se-harness" displays as "se-harness (built-in)" —
-                              # only it and openspec are actually delegated to by /harness-goal
+                              # only it and openspec are delegated to by /harness-goal on Copilot
                               # today (see profile.yaml's comment).
     org: {}                  # same shape as profile.yaml org: — conventions, internal libs, guardrails.
                              # convention_docs: written by /harness-conventions for docs that span units
