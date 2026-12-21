@@ -13,3 +13,5 @@
 .harness/runs/ACTIVE
 # Local shell-lint checker state
 .harness/state/
+# Backups Graphify's installer leaves beside the files it edits (<file>.graphify-bak)
+*.graphify-bak
