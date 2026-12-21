@@ -2,6 +2,45 @@
 
 Notable changes to se-harness-copilot. Versions follow Semantic Versioning.
 
+## [1.7.0] - 2026-12-21
+
+In step with upstream se-harness v1.7.0: fixes from its second full trial install (a fresh clone of
+the same two-app mono-repo), adapted to Copilot.
+
+### Added
+- `scripts/render-template.sh`: renders AGENTS.md from the profile, with shared values falling back
+  to `workspace.yaml`. A misspelled tag is an error. Init, scan, sync, bootstrap and conventions use
+  it instead of rendering by hand.
+- `scripts/yaml-flat.sh`: a small awk YAML reader that reports errors as file:line.
+  `workspace-validate.sh` now uses it, handles inline comments and CRLF, and has a `--profile` mode.
+- `scripts/transcribe.sh`: transcribes video with faster-whisper, with a glossary of product terms.
+- `doc-extract.sh --check-tools` and `--first-page N`; a partial PDF read is recorded in the wiki
+  manifest.
+- A `verify:` recipe in the profile template, run by `/harness-goal` step 8.
+- `/harness-init` reports plugin state once (`copilot plugin list`, and whether
+  `.github/hooks/se-harness.json` exists), so a disabled harness is noticed.
+
+### Changed
+- `run-state.sh`: `done` needs an earlier `started`; refine, story, implement, review, e2e and verify
+  need `--evidence <file|commit:SHA>`; `skipped`/`failed` need a reason; the summary shows phase
+  durations. Gate 3 can be `not-applicable` with a reason.
+- `approval-guard.sh` reads only shell code: quoted text and heredoc bodies are ignored. Running the
+  approval scripts, directly, through a variable or through the launcher, is still blocked.
+- `contract-check.sh` matches globs, covers `kind: shared-data`, reads CRLF and inline comments,
+  skips the template placeholder, and warns when `workspace.yaml` has relationships but no contracts.
+- The Graphify post-commit hook at a mono-repo root refreshes the touched units, then merges the
+  workspace graph in the background. `/harness-mem-graphify` documents the 0.9.x commands and the
+  installer's side effects (`*.graphify-bak`, edits to the agent instructions).
+- `/harness-goal`: size-S goals take the direct path; setup on the default branch is checked;
+  `close REQ-NNN` runs after the merge; the format check must pass as the project's script runs it.
+- `/harness-scan` and `/harness-init` list code that already breaks a guardrail under "Needs fixing"
+  and add it to the scratchpad. Question options say what each choice does.
+- `eval-run.sh scaffold` no longer copies the eval CI workflow; bootstrap adds it only when chosen.
+
+### Not ported
+- Upstream's CLAUDE.md rendering and its Claude Code plugin-state check (`claude plugin list`,
+  `enabledPlugins`). AGENTS.md is the only instructions file here.
+
 ## [1.6.0] - 2026-12-19
 
 In step with upstream se-harness v1.6.0: fixes from its first full trial install on a two-app

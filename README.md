@@ -31,7 +31,7 @@ repos/components does the harness create an inspectable `workspace-plan.md`, han
 check — not just each piece's own tests — before the usual gates will let anything ship.
 
 This is the GitHub Copilot edition of [se-harness](https://github.com/rbhattarai/se-harness),
-kept in step with its releases (currently v1.6.0) and limited to Copilot surfaces. Upstream's
+kept in step with its releases (currently v1.7.0) and limited to Copilot surfaces. Upstream's
 EGM methodology (v1.5.1) is Claude Code only and isn't offered here; see [Status](#status).
 
 ## What you get
@@ -292,9 +292,20 @@ Full walkthrough with exact commands and smaller single-unit goals to try first:
 
 ## Status
 
-**v1.6.0** (in step with upstream se-harness v1.6.0): sixteen commands, a 13-agent roster, a
-346-test suite and 253 offline eval cases in CI. v1.6.0 has the fixes from upstream's first full
-trial install on a two-app mono-repo:
+**v1.7.0** (in step with upstream se-harness v1.7.0): sixteen commands, a 13-agent roster, a
+396-test suite and 253 offline eval cases in CI. v1.7.0 has the fixes from upstream's second full
+trial install, a fresh clone of the same two-app mono-repo:
+- the run log needs evidence: `run-state.sh` accepts `done` only after `started`, needs
+  `--evidence` for the phases that produce something, and needs a reason for `skipped`/`failed`;
+  gate 3 can be not-applicable when nothing deploys;
+- the approval guard reads only shell code, so commit messages and heredoc text don't trip it;
+- `contract-check.sh` matches globs, covers `kind: shared-data` files and reads CRLF manifests;
+- new scripts: `render-template.sh` (renders AGENTS.md from the profile), `yaml-flat.sh` (a YAML
+  reader `workspace-validate.sh` now uses, with a `--profile` mode) and `transcribe.sh` (video);
+- a `verify:` recipe in the profile, setup on its own branch and PR, size-S goals on the direct
+  path, and guardrail violations in existing code listed under "Needs fixing".
+
+v1.6.0 had the fixes from upstream's first full trial install:
 - a git **post-commit hook** that keeps Graphify's graph fresh after every commit, the user's included;
 - app-only graphs, and Graphify never calls an LLM unless `memory.graphify.llm_labels: true`;
 - intended contract changes declared in the REQ (`## Contract changes`) and covered by the approval;
@@ -337,7 +348,8 @@ plugins/se-harness-copilot/           # the plugin (source of truth)
                                       # approve-requirement, se-harness (launcher), hook-input, run-state, org-validate,
                                       # memory-log, contract-check, eval-run (+ evalkit/),
                                       # lint-shell, copilot-hook-adapter, workspace-*,
-                                      # render-block, migrate (+ migrations/), doc-extract,
+                                      # render-block, render-template, yaml-flat, migrate
+                                      # (+ migrations/), doc-extract, transcribe,
                                       # graphify-update-hook (+ install-graphify-git-hook), ...
   registry/                           # profile → plugin mappings (recommender data)
   templates/                          # profile/env/requirement/AGENTS/mcp/workspace/hooks,
